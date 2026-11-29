@@ -111,16 +111,15 @@ internal sealed class WindowFunctions : ExpressionVisitor
         }
 
         // NTILE takes an int: more buckets than that are more than the rows of
-        // any partition, where every row is its own bucket in both.
-        long buckets = Math.Min(Closed.Value<long>(node.Arguments[0]), int.MaxValue);
-
-        return buckets < 1
+        // any partition, where every row is its own bucket in both. Buckets
+        // read from a row are no value, and the window stays as it is.
+        return !Closed.TryValue(node.Arguments[0], out long buckets) || buckets < 1
             ? Kept(node)
             : Expression.Convert(
                 Expression.Call(
                     Marker(nameof(PostgreSqlWindows.Ntile)),
                     _window,
-                    Expression.Constant((int)buckets)
+                    Expression.Constant((int)Math.Min(buckets, int.MaxValue))
                 ),
                 typeof(long)
             );
@@ -140,9 +139,10 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return base.VisitConditional(node);
         }
 
-        long shift = Closed.Value<long>(has.Arguments[0]);
-
-        if (shift is 0 or < -int.MaxValue or > int.MaxValue)
+        if (
+            !Closed.TryValue(has.Arguments[0], out long shift)
+            || shift is 0 or < -int.MaxValue or > int.MaxValue
+        )
         {
             return Kept(node);
         }
@@ -288,7 +288,8 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return
                 node.Object == origin
                 && node.Method.Name == nameof(PureQLWindow<>.At)
-                && Closed.Value<long>(node.Arguments[0]) == shift
+                && Closed.TryValue(node.Arguments[0], out long at)
+                && at == shift
                 ? other
                 : base.VisitMethodCall(node);
         }

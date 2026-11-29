@@ -63,7 +63,12 @@ internal static class Windows
             "window"
         );
 
-        PureQLFrame pureQLFrame = Closed.Value<PureQLFrame>(call.Arguments[4]);
+        // A frame that reads a row is no value: the window stays as it is.
+        if (!Closed.TryValue(call.Arguments[4], out PureQLFrame? pureQLFrame))
+        {
+            return null;
+        }
+
         bool partition = ordered && !pureQLFrame.IsRows && !pureQLFrame.IsRange;
 
         return

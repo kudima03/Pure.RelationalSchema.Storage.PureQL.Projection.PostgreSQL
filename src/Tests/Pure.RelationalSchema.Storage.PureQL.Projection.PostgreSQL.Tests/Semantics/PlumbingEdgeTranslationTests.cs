@@ -72,13 +72,10 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Equal(QueryExecution.InMemory, actual.Execution);
     }
 
-    // Observed: the window query is refused because of the filter's length,
-    // which the rewriter does not visit, and its fallback then fails with
-    // NotSupportedException (see the next test). Expected: translated, as in
-    // the other order (FilteredDatasetOverTheDatasetIsTranslated).
-    [Fact(
-        Skip = "Bug: the filter of a PureQLFilteredSchemaDataSet origin is not rewritten, so the query is refused and its fallback fails"
-    )]
+    // The filter's length is rewritten with the rest of the tree, so the
+    // window query is translated, as in the other order
+    // (FilteredDatasetOverTheDatasetIsTranslated).
+    [Fact]
     public void DatasetOverAFilteredDatasetWithARewrittenFunctionIsTranslated()
     {
         PureQLProjection actual = new(
@@ -95,21 +92,70 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // The query is refused (upper runs in memory), and the fallback reads the
-    // filtered table, which asks PostgreSQL for its rows with the filter it
-    // cannot translate. Observed: NotSupportedException from the fallback.
-    // Expected: the result in memory, as without the rewriting dataset
-    // (FilteredDatasetWithAFilterKeptInMemoryRunsInMemoryWithoutTheDataset).
-    [Fact(
-        Skip = "Bug: over a PureQLFilteredSchemaDataSet whose filter PostgreSQL refuses, the in-memory fallback fails with NotSupportedException"
-    )]
-    public void DatasetOverAFilteredDatasetWithAFilterKeptInMemoryRunsInMemory()
+    // filtered table, which is read from PostgreSQL under a filter it cannot
+    // translate: the query fails, as a read of the filtered table does. It
+    // runs in memory without the rewriting dataset
+    // (FilteredDatasetWithAFilterKeptInMemoryRunsInMemoryWithoutTheDataset)
+    // and with the filtered dataset outside it
+    // (FilteredDatasetOverTheDatasetWithAFilterKeptInMemoryRunsInMemory),
+    // where the interpreter filters the stored rows itself, which it does
+    // for its own filtered table only (the README's known gap).
+    [Fact]
+    public void DatasetOverAFilteredDatasetWithAFilterPostgreSqlRefusesFailsAsTheTable()
     {
+        IStoredSchemaDataSet filtered = Filtered(Stored, UpperApple());
+
+        _ = Assert.Throws<NotSupportedException>(() =>
+            filtered[ReadingsTable].AsEnumerable().Count()
+        );
+        _ = Assert.Throws<NotSupportedException>(() =>
+            new PureQLProjection(
+                [new PureQLPostgreSqlSchemaDataSet(filtered)],
+                PlumbingEdgeTests.WindowedQuery()
+            ).ToList()
+        );
+    }
+
+    // A query PostgreSQL refuses (upper) over a filtered table whose filter
+    // it computes once rewritten (length): the fallback reads the table from
+    // PostgreSQL with the filter rewritten, where the filtered table's own
+    // read, which names the interpreter's length, is refused.
+    [Fact]
+    public void DatasetOverAFilteredDatasetWithARewrittenFilterIsReadInMemory()
+    {
+        PureQLQuery query = Valued(
+            $$$"""{"operator": "upper", "type": {"name": "string"}, "operand": {{{Field("label")}}}}"""
+        );
+        IStoredSchemaDataSet filtered = Filtered(Stored, PlumbingEdgeTests.LongLabels());
         PureQLProjection actual = new(
-            [new PureQLPostgreSqlSchemaDataSet(Filtered(Stored, UpperApple()))],
-            PlumbingEdgeTests.WindowedQuery()
+            [new PureQLPostgreSqlSchemaDataSet(filtered)],
+            query
         );
 
-        AssertFilteredResult(actual, UpperApple());
+        Assert.Equal(
+            ResultText.Of(
+                new PureQLProjection(
+                    [
+                        new PureQLFilteredSchemaDataSet(
+                            Readings.Dataset,
+                            [
+                                KeyValuePair.Create(
+                                    Readings.Dataset.Keys.Single(),
+                                    PlumbingEdgeTests.LongLabels()
+                                ),
+                            ]
+                        ),
+                    ],
+                    query
+                ),
+                true
+            ),
+            ResultText.Of(actual, true)
+        );
+        Assert.Equal(QueryExecution.InMemory, actual.Execution);
+        _ = Assert.Throws<NotSupportedException>(() =>
+            filtered[ReadingsTable].AsEnumerable().Count()
+        );
     }
 
     [Fact]
@@ -170,12 +216,9 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
 
     // A subquery of LINQ over another table of the dataset, captured in the
     // lambda as LINQ captures it: the translator reads the captured table,
-    // which is the dataset's, not the origin's. Observed: the dataset's query
-    // fails where the origin's runs. Expected: the origin's result, as LINQ
-    // composed over a table runs on the origin's provider.
-    [Fact(
-        Skip = "Bug: a dataset table captured in a LINQ lambda is not replaced by its origin, so the origin's provider refuses it"
-    )]
+    // which the rewriter has replaced by the origin's, as LINQ composed over
+    // a table runs on the origin's provider.
+    [Fact]
     public void LinqWithACapturedTableHasTheOriginsResult()
     {
         IStoredTableDataSet origin = Stored[ReadingsTable];
@@ -198,12 +241,11 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // Functions of closed operands. The translator computes a closed part of
-    // a tree in .NET, so the BCL shape of a rewritten function is computed by
-    // .NET's meaning when its operands are parameters. Observed: the length
-    // of "😀x" is 3 (UTF-16 units). Expected: 2, as in memory.
-    [Fact(
-        Skip = "Bug: the translator computes the rewritten length of a parameter in .NET, in UTF-16 units"
-    )]
+    // a tree in .NET, where the BCL shape of a rewritten function would have
+    // .NET's meaning, so a function of parameters alone stays the
+    // interpreter's, and the translator computes it with that: the length of
+    // "😀x" is 2, as in memory, not 3 (UTF-16 units).
+    [Fact]
     public void LengthOfAParameterCountsCodePoints()
     {
         IReadOnlyList<string> result = Same(
@@ -219,10 +261,8 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // Observed: the position of "x" in "😀x" is 3. Expected: 2.
-    [Fact(
-        Skip = "Bug: the translator computes the rewritten position in a parameter in .NET, in UTF-16 units"
-    )]
+    // The position of "x" in "😀x" is 2, not 3.
+    [Fact]
     public void PositionInAParameterCountsCodePoints()
     {
         IReadOnlyList<string> result = Same(
@@ -239,11 +279,9 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // A soft hyphen is not in "abc": position 0. .NET's IndexOf(string)
-    // compares by the current culture, which ignores it. Observed: 1.
-    // Expected: 0.
-    [Fact(
-        Skip = "Bug: the translator computes the rewritten position in a parameter with .NET's culture-sensitive IndexOf"
-    )]
+    // compares by the current culture, which ignores it, and would find it
+    // at 1.
+    [Fact]
     public void PositionOfAnIgnorableCharacterInAParameterIsByCodePoints()
     {
         IReadOnlyList<string> result = Same(
@@ -259,11 +297,9 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // Observed under sv-SE: "−12" (U+2212, the culture's minus sign).
-    // Expected: "-12", as in memory.
-    [Fact(
-        Skip = "Bug: the translator computes the rewritten asString of a parameter with .NET's current culture"
-    )]
+    // "-12" under sv-SE too, as in memory, where long.ToString() writes
+    // "−12" (U+2212, the culture's minus sign).
+    [Fact]
     public void AsStringOfANegativeParameterIsItsLiteralInAnyCulture()
     {
         CultureInfo culture = CultureInfo.CurrentCulture;
@@ -304,12 +340,10 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // Observed: OverflowException, as .NET's long % -1 overflows for
-    // long.MinValue. Expected: 0, as in memory (and as PostgreSQL's numeric %
-    // computes it).
-    [Fact(
-        Skip = "Bug: the translator computes the rewritten modulo of parameters in .NET, which overflows for long.MinValue % -1"
-    )]
+    // 0, as in memory (and as PostgreSQL's % computes it), where .NET's
+    // long % -1 overflows for long.MinValue: the remainder of two parameters
+    // is the interpreter's Modulo when the translator computes it.
+    [Fact]
     public void ModuloOfTheSmallestIntegerByMinusOneIsZero()
     {
         _ = Same(

@@ -186,13 +186,10 @@ public sealed class FunctionEdgeTests
         ];
 
     // Digits that are closed but have no value (the interpreter reads a null
-    // parameter as @digits.Value under a null check): the rule computes the
-    // value to choose its shape, and Closed.Value throws
-    // InvalidOperationException out of the rewriter. Expected: the call is
-    // kept, as for any digits the rule cannot take.
-    [Theory(
-        Skip = "Bug: closed digits without a value (a null parameter) make the rewriter throw InvalidOperationException"
-    )]
+    // parameter as @digits.Value under a null check): the rule has no value
+    // to choose its shape by, and the call is kept, as for any digits the
+    // rule cannot take.
+    [Theory]
     [MemberData(nameof(NullDigits))]
     public void DigitsWithoutAValueAreKept(Expression<Func<Values, object>> call)
     {

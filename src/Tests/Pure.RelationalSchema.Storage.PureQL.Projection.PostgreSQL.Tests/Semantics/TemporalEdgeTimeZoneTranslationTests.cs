@@ -16,17 +16,14 @@ public sealed class TemporalEdgeTimeZoneTranslationTests(PostgreSqlDatabase data
     private readonly PostgreSqlDatabase _database = database;
 
     // With SET TimeZone = 'Pacific/Kiritimati' (UTC+14), quarter of
-    // 2023-12-31T12:00:00Z is 1 translated and 4 in memory, dayOfWeek of
-    // 2024-01-31T10:00:00Z 4 for 3, and startOfYear of 0001-01-01T00:00:00Z
-    // fails in PostgreSQL ("date field value out of range: 0-01-01"). The
-    // provider reads a stored datetime from its cell text as a timestamptz
-    // (the interpreter parses it assuming UTC), whose parts PostgreSQL
-    // extracts in the session's zone; year and hour, which this package does
-    // not rewrite, are as wrong, so the cause is upstream, but the rewritten
-    // shapes assume a UTC session too ("a datetime is read and built in UTC").
-    [Fact(
-        Skip = "Bug (upstream provider, inherited by the rewritten shapes): parts of a stored datetime follow the session's TimeZone instead of UTC"
-    )]
+    // 2023-12-31T12:00:00Z is 4, dayOfWeek of 2024-01-31T10:00:00Z 3, and
+    // startOfYear of 0001-01-01T00:00:00Z itself, as in memory: the provider
+    // reads a stored datetime in UTC whatever the session's zone, which the
+    // rewritten shapes assume ("a datetime is read and built in UTC"). An
+    // earlier provider read it as a timestamptz, whose parts PostgreSQL
+    // extracts in the session's zone (1, 4 and "date field value out of
+    // range: 0-01-01").
+    [Fact]
     public void PartsOfAStoredDatetimeDoNotFollowTheSessionTimeZone()
     {
         SessionTimeZone("Pacific/Kiritimati");

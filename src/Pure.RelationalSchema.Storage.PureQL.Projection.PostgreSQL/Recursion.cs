@@ -24,19 +24,24 @@ internal static class Recursion
             && method.GetParameters().Length == 3
         );
 
+    // A depth that is no value (one that reads a row) and a depth below 1,
+    // which the interpreter fails whatever the rows and PostgreSQL would run,
+    // leave the recursion as it is.
     public static Expression? Rewritten(MethodCallExpression call)
     {
         return
             call.Method.DeclaringType != typeof(PureQLRecursion)
             || call.Method.Name != nameof(PureQLRecursion.Recursive)
             || !IsQuery(call.Arguments[0].Type)
+            || !Closed.TryValue(call.Arguments[2], out long maxDepth)
+            || maxDepth < 1
             ? null
             : (Expression)
                 Expression.Call(
                     WithRecursive.MakeGenericMethod(call.Method.GetGenericArguments()),
                     call.Arguments[0],
                     call.Arguments[1],
-                    Expression.Constant(Closed.Value<long>(call.Arguments[2]))
+                    Expression.Constant(maxDepth)
                 );
     }
 

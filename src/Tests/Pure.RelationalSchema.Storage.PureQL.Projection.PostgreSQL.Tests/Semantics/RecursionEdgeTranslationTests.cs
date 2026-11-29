@@ -487,13 +487,11 @@ public sealed class RecursionEdgeTranslationTests(PostgreSqlDatabase database)
 
     // PureQL's JSON rejects a maxDepth below 1, but a model built in code
     // holds what it is given, and the interpreter fails a depth below 1 when
-    // it runs the recursion, whatever its rows. Observed: through the dataset
-    // PostgreSQL returns the seed (WITH RECURSIVE at depth 0 fails only a row
-    // of level 1, and the step gives none). Expected: the query fails as in
-    // memory.
-    [Fact(
-        Skip = "Bug: a maxDepth of 0 runs in PostgreSQL, where the interpreter fails it"
-    )]
+    // it runs the recursion, whatever its rows. PostgreSQL would return the
+    // seed (WITH RECURSIVE at depth 0 fails only a row of level 1, and the
+    // step gives none), so the recursion is not rewritten, and the query
+    // fails as in memory.
+    [Fact]
     public void MaxDepthOfZeroFailsAsInMemory()
     {
         PureQLQuery query = Walk("1", Before(0));

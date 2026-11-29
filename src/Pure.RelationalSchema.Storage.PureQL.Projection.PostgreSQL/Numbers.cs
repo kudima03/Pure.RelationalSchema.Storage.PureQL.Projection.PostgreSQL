@@ -38,16 +38,19 @@ internal static class Numbers
     // round(value, digits, mode) with digits a literal or a parameter: ROUND
     // to that many places, after multiplying by a power of ten for a negative
     // number of them, then back; digits the value has no more of leave it.
+    // Digits without a value (a null parameter, read under the tree's null
+    // check) leave the call as it is.
     public static Expression? Round(MethodCallExpression call)
     {
-        if (!Closed.Is(call.Arguments[1]) || !Closed.Is(call.Arguments[2]))
+        if (
+            !Closed.TryValue(call.Arguments[1], out long digits)
+            || !Closed.TryValue(call.Arguments[2], out MidpointRounding mode)
+        )
         {
             return null;
         }
 
         Expression value = call.Arguments[0];
-        long digits = Closed.Value<long>(call.Arguments[1]);
-        MidpointRounding mode = Closed.Value<MidpointRounding>(call.Arguments[2]);
         bool integer = value.Type == typeof(long);
 
         if (mode is not (MidpointRounding.AwayFromZero or MidpointRounding.ToEven))
@@ -82,13 +85,12 @@ internal static class Numbers
     // zero.
     public static Expression? Truncate(MethodCallExpression call)
     {
-        if (!Closed.Is(call.Arguments[1]))
+        if (!Closed.TryValue(call.Arguments[1], out long digits))
         {
             return null;
         }
 
         Expression value = call.Arguments[0];
-        long digits = Closed.Value<long>(call.Arguments[1]);
         bool integer = value.Type == typeof(long);
 
         if (digits >= (integer ? 0 : Places))

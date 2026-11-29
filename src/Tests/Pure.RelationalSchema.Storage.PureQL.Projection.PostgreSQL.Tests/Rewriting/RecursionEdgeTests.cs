@@ -62,13 +62,11 @@ public sealed class RecursionEdgeTests
         );
     }
 
-    // Observed: WithRecursive(..., 0L); PostgreSQL then returns the seed when
-    // the first level is empty. Expected: the recursion kept as it is, so it
-    // fails in memory as the interpreter fails a maxDepth below 1 (a PureQL
-    // model built in C# can hold 0: only the JSON reader rejects it).
-    [Fact(
-        Skip = "Bug: a maxDepth of 0 is rewritten into WITH RECURSIVE, which runs where the interpreter fails a depth below 1"
-    )]
+    // WithRecursive(..., 0L) would return the seed when the first level is
+    // empty. The recursion is kept as it is, so it fails in memory as the
+    // interpreter fails a maxDepth below 1 (a PureQL model built in C# can
+    // hold 0: only the JSON reader rejects it).
+    [Fact]
     public void DepthBelowOneIsKept()
     {
         Expression tree = Walk(Expression.Constant(0L));
@@ -76,13 +74,9 @@ public sealed class RecursionEdgeTests
         Assert.Equal(TreeText.Of(tree), TreeText.Of(Rewriter.Rewritten(tree)));
     }
 
-    // Observed: InvalidOperationException (variable 'depth' referenced from
-    // scope '', but it is not defined) from Closed.Value, thrown by the
-    // provider instead of a NotSupportedException. Expected: the recursion
-    // kept, as the translator takes only a constant depth.
-    [Fact(
-        Skip = "Bug: a depth that reads a lambda parameter makes the rewriter throw InvalidOperationException instead of keeping the recursion"
-    )]
+    // A depth that reads a row has no value: the recursion is kept, as the
+    // translator takes only a constant depth.
+    [Fact]
     public void DepthReadingARowIsKept()
     {
         Expression<Func<IQueryable<long>, IQueryable<IQueryable<long>>>> tree = seed =>

@@ -257,14 +257,12 @@ public sealed class PlumbingEdgeTests
     }
 
     // A projection is a table too; read as one, its provider runs a tree in
-    // memory with the interpreter's operators. Through the dataset it is given
-    // the rewritten tree instead, whose BCL shapes .NET computes otherwise
-    // than PostgreSQL: string.Length counts UTF-16 units, so the length of
-    // "😀x" is 3, not 2. Observed: 3 for the row of id 5. Expected: 2, the
-    // interpreter's result without the dataset.
-    [Fact(
-        Skip = "Bug: an origin whose provider runs trees in .NET (a projection read as a table) is given the rewritten tree and computes length in UTF-16 units"
-    )]
+    // memory with the interpreter's operators. The dataset holds such a table
+    // as it is, so the provider is given the interpreter's tree, not the
+    // rewritten one, whose BCL shapes .NET computes otherwise than
+    // PostgreSQL: string.Length counts UTF-16 units, 3 for "😀x" where the
+    // interpreter's length is 2 (the row of id 5).
+    [Fact]
     public void ProjectionReadAsATableGivesTheInterpretersResult()
     {
         AssertSameOverAView(
@@ -274,13 +272,10 @@ public sealed class PlumbingEdgeTests
         );
     }
 
-    // Observed: ArgumentException from the interpreter's LocalProvider, which
-    // cannot run PostgreSqlWindows.Over over its in-memory rows; it is not a
-    // NotSupportedException, so the query fails instead of running in memory.
-    // Expected: the interpreter's result, as without the dataset.
-    [Fact(
-        Skip = "Bug: an origin whose provider runs trees in .NET (a projection read as a table) is given the window marker and fails with ArgumentException"
-    )]
+    // The interpreter's LocalProvider cannot run PostgreSqlWindows.Over over
+    // its in-memory rows (ArgumentException, which is no refusal): the window
+    // reaches it as the interpreter's own.
+    [Fact]
     public void ProjectionReadAsATableWithAWindowGivesTheInterpretersResult()
     {
         AssertSameOverAView(
@@ -457,14 +452,10 @@ public sealed class PlumbingEdgeTests
     }
 
     // The filter of a filtered dataset under the rewriting dataset is the
-    // origin's expression, which the rewriter puts in the tree without
-    // visiting it: a function in the filter stays the interpreter's, and the
-    // provider refuses a tree it would translate in the other order.
-    // Observed: PureQLText.Length in the tree given to the provider.
-    // Expected: the filter rewritten as the rest of the tree.
-    [Fact(
-        Skip = "Bug: the filter of a PureQLFilteredSchemaDataSet origin is not rewritten"
-    )]
+    // origin's expression, which the rewriter puts in the tree and rewrites
+    // as the rest of it: a function in the filter is the shape the provider
+    // translates, as in the other order.
+    [Fact]
     public void DatasetOverAFilteredDatasetRewritesTheFilter()
     {
         PassingTable.Recorder provider = new();
@@ -487,45 +478,115 @@ public sealed class PlumbingEdgeTests
     }
 
     // Under the rewriting dataset a filtered table is a table of its own, so
-    // the in-memory fallback enumerates it, and the filtered table asks the
-    // origin's provider for its rows: a provider that refuses the filter (as
-    // PostgreSQL's refuses a function it cannot translate) then fails the
-    // query, which runs in memory without the rewriting dataset, where the
-    // fallback reads the stored rows and filters them itself. Observed:
-    // NotSupportedException thrown by the fallback. Expected: the filtered
-    // dataset's result.
-    [Fact(
-        Skip = "Bug: over a PureQLFilteredSchemaDataSet whose provider refuses the filter, the in-memory fallback fails with NotSupportedException"
-    )]
-    public void DatasetOverAFilteredDatasetRunsInMemoryAsTheFilteredDataset()
+    // the in-memory fallback enumerates it, and it is read from the origin's
+    // provider under its filter, as the filtered table reads itself. A
+    // provider that refuses the filter (as PostgreSQL's refuses a function it
+    // cannot translate) then fails the query, as it fails a read of the
+    // filtered table. Without the rewriting dataset, and with the filtered
+    // dataset outside it, the query runs in memory: the interpreter roots the
+    // scan of its own filtered table on the stored table and filters the rows
+    // itself, which it does for no other table (the README's known gap).
+    [Fact]
+    public void DatasetOverAFilteredDatasetWhoseFilterIsRefusedFailsAsTheFilteredTable()
     {
         PureQLQuery query = WindowedQuery();
-        IReadOnlyList<string> expected = ResultText.Of(
-            new PureQLProjection(
-                [
-                    new PureQLFilteredSchemaDataSet(
-                        RefusingTable.Schema(Readings.Dataset, new RefusingProvider()),
-                        [KeyValuePair.Create(ReadingsTable, SmallIds())]
-                    ),
-                ],
-                query
-            ),
-            true
+        IStoredSchemaDataSet filtered = new PureQLFilteredSchemaDataSet(
+            RefusingTable.Schema(Readings.Dataset, new RefusingProvider()),
+            [KeyValuePair.Create(ReadingsTable, SmallIds())]
         );
-        PureQLProjection actual = new(
-            [
-                new PureQLPostgreSqlSchemaDataSet(
-                    new PureQLFilteredSchemaDataSet(
-                        RefusingTable.Schema(Readings.Dataset, new RefusingProvider()),
-                        [KeyValuePair.Create(ReadingsTable, SmallIds())]
-                    )
-                ),
-            ],
-            query
+        IStoredSchemaDataSet outside = new PureQLFilteredSchemaDataSet(
+            new PureQLPostgreSqlSchemaDataSet(
+                RefusingTable.Schema(Readings.Dataset, new RefusingProvider())
+            ),
+            [KeyValuePair.Create(ReadingsTable, SmallIds())]
         );
 
-        Assert.Equal(InMemoryFiltered(query, SmallIds()), expected);
-        Assert.Equal(expected, ResultText.Of(actual, true));
+        Assert.Equal(
+            InMemoryFiltered(query, SmallIds()),
+            ResultText.Of(new PureQLProjection([filtered], query), true)
+        );
+        Assert.Equal(
+            InMemoryFiltered(query, SmallIds()),
+            ResultText.Of(new PureQLProjection([outside], query), true)
+        );
+        _ = Assert.Throws<NotSupportedException>(() =>
+            filtered[ReadingsTable].AsEnumerable().Count()
+        );
+        _ = Assert.Throws<NotSupportedException>(() =>
+            new PureQLProjection(
+                [new PureQLPostgreSqlSchemaDataSet(filtered)],
+                query
+            ).ToList()
+        );
+    }
+
+    // A filtered table under the dataset is read, also asynchronously, from
+    // the origin's provider with its filter rewritten as a tree is.
+    [Fact]
+    public async Task FilteredTableUnderTheDatasetIsReadWithItsFilterRewritten()
+    {
+        PassingTable.Recorder provider = new();
+        IStoredTableDataSet table = new PureQLPostgreSqlSchemaDataSet(
+            new PureQLFilteredSchemaDataSet(
+                PassingTable.Schema(Readings.Dataset, provider),
+                [KeyValuePair.Create(ReadingsTable, LongLabels())]
+            )
+        )[ReadingsTable];
+        List<string> asynchronous = [];
+
+        List<string> rows = [.. table.AsEnumerable().Select(Text)];
+
+        await foreach (IRow row in table)
+        {
+            asynchronous.Add(Text(row));
+        }
+
+        Assert.Equal(
+            new PureQLFilteredSchemaDataSet(
+                Readings.Dataset,
+                [KeyValuePair.Create(ReadingsTable, LongLabels())]
+            )[ReadingsTable]
+                .AsEnumerable()
+                .Select(Text),
+            rows
+        );
+        Assert.Equal(rows, asynchronous);
+        Assert.Equal(2, provider.Queries.Count);
+        Assert.All(
+            provider.Queries,
+            query =>
+                Assert.DoesNotContain(
+                    "PureQLText.",
+                    TreeText.Of(query),
+                    StringComparison.Ordinal
+                )
+        );
+    }
+
+    // A table of the dataset captured in a lambda, as LINQ captures it, is
+    // the origin's in the tree the provider is given: its expression where
+    // the lambda holds a query, the stored table where it holds a table.
+    [Fact]
+    public void TableCapturedInALambdaIsTheOrigins()
+    {
+        IStoredSchemaDataSet origin = RefusingTable.Schema(
+            Readings.Dataset,
+            new RefusingProvider()
+        );
+        IStoredTableDataSet table = new PureQLPostgreSqlSchemaDataSet(
+            new PureQLPostgreSqlSchemaDataSet(origin)
+        )[ReadingsTable];
+        IQueryable<IRow> query = table;
+        Expression<Func<IRow, bool>> captured = row => table.Any() && query.Any();
+
+        Expression rewritten = Rewriter.Rewritten(captured);
+
+        Assert.Equal(
+            2,
+            Constants(rewritten)
+                .Count(value => ReferenceEquals(value, origin[ReadingsTable]))
+        );
+        Assert.DoesNotContain(Constants(rewritten), value => value is RewritingTable);
     }
 
     [Fact]

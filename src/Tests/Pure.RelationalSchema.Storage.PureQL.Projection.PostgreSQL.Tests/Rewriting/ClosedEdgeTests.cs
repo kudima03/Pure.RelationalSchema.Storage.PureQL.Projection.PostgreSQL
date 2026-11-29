@@ -106,12 +106,9 @@ public sealed class ClosedEdgeTests
         Assert.False(Closed.Is(tree));
     }
 
-    // Observed: true, as the visitor remembers every parameter a lambda has
-    // declared, also once it has left that lambda. Expected: false, as n is
-    // read outside the lambda that declares it.
-    [Fact(
-        Skip = "Bug: Closed.Is treats a parameter read after the lambda that declares it as declared"
-    )]
+    // A lambda declares its parameters for its own body only: n read after
+    // the lambda that declares it is read outside it.
+    [Fact]
     public void ParameterReadAfterTheLambdaThatDeclaresItIsNotClosed()
     {
         ParameterExpression n = Expression.Parameter(typeof(long), "n");
@@ -126,15 +123,30 @@ public sealed class ClosedEdgeTests
         Assert.False(Closed.Is(tree));
     }
 
+    [Fact]
+    public void ExpressionWithoutAValueHasNone()
+    {
+        Assert.True(Closed.TryValue(Expression.Constant(3), out long three));
+        Assert.Equal(3L, three);
+        Assert.False(
+            Closed.TryValue(Expression.Constant(null, typeof(long?)), out long _)
+        );
+        Assert.False(
+            Closed.TryValue(
+                Expression.Constant(null, typeof(PureQLFrame)),
+                out PureQLFrame? frame
+            )
+        );
+        Assert.Null(frame);
+        Assert.False(
+            Closed.TryValue(Expression.Parameter(typeof(long), "n"), out long _)
+        );
+    }
+
     // The markers take their frame, buckets and offset as values; a window
     // whose frame or function reads a row has none, and stays as it is (it
-    // runs in memory). Observed for this and the next two: Closed.Value is
-    // called without Closed.Is and throws InvalidOperationException (unbound
-    // variable), which the provider throws instead of NotSupportedException.
-    // Expected: the window kept as it is.
-    [Fact(
-        Skip = "Bug: a frame that reads a lambda parameter makes the rewriter throw InvalidOperationException instead of keeping the window"
-    )]
+    // runs in memory), in this test and the next two.
+    [Fact]
     public void WindowWhoseFrameReadsARowIsKept()
     {
         Expression<
@@ -156,9 +168,7 @@ public sealed class ClosedEdgeTests
         AssertKept(tree.Body);
     }
 
-    [Fact(
-        Skip = "Bug: ntile buckets that read the row make the rewriter throw InvalidOperationException instead of keeping the window"
-    )]
+    [Fact]
     public void NtileOfBucketsReadFromTheRowIsKept()
     {
         AssertKept(
@@ -169,9 +179,7 @@ public sealed class ClosedEdgeTests
         );
     }
 
-    [Fact(
-        Skip = "Bug: a previous/next offset that reads the row makes the rewriter throw InvalidOperationException instead of keeping the window"
-    )]
+    [Fact]
     public void NeighbourAtAnOffsetReadFromTheRowIsKept()
     {
         AssertKept(
