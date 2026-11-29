@@ -191,32 +191,20 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     ];
 
     // The translated samples whose decimals differ from the interpreter's in
-    // their last digits: the translator renders the interpreter's decimal
-    // division (and average over a group or all rows) as PostgreSQL's numeric
-    // division and AVG, which keep about 20 significant digits where the
-    // specification rounds once to 28. That is the translator's rendering of
-    // a BCL shape the interpreter writes itself, not a rewrite of this
-    // package, and it is the same without it; these samples compare with the
-    // expected result to 12 significant digits only, as the interpreter's own
-    // tests do.
+    // their last digit: the translator renders the interpreter's decimal
+    // division as PostgreSQL's numeric division rounded to the places of a
+    // System.Decimal, which is the specification's quotient, but arithmetic
+    // over several quotients (a long list of operands, a quotient among the
+    // terms of a sum) can still end in another digit. That is the
+    // translator's rendering of a BCL shape the interpreter writes itself,
+    // not a rewrite of this package, and it is the same without it; these
+    // samples compare with the expected result to 12 significant digits
+    // only, as the interpreter's own tests do.
     internal static readonly HashSet<string> DividedInPostgreSql =
     [
-        "AggregatesOverAllRowsQuery",
-        "CountDistinctInAGroupedQuery",
-        "DefaultOverInGroupsAndTotalsQuery",
-        "GreatestAndLeastOverAggregatesQuery",
-        "GroupsWithATotalsRowQuery",
-        "LatestOrderNextToEachOrderQuery",
         "LongOperandListsQuery",
         "NestedAndFlatOperatorsQuery",
-        "NullIfEqualInEveryClauseOfAGroupedQuery",
-        "NullIfEqualQuery",
         "OperatorsOverAListInEveryContextQuery",
-        "OperatorsOverAListQuery",
-        "PartitionTotalsQuery",
-        "RatiosGuardedAgainstZeroDivisorsPerProductQuery",
-        "ShareOfTotalQuery",
-        "TotalQueryJoinedOnTrueQuery",
     ];
 
     public static TheoryData<string> SamplesWithResult =>

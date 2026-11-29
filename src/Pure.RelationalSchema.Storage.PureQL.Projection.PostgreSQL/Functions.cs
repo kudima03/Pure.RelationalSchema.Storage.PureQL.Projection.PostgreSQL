@@ -5,9 +5,11 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
 // The interpreter's functions that a BCL shape computes in PostgreSQL exactly
 // as the specification defines them, rewritten into that shape; the
-// translator renders it. A rewritten tree only ever runs in PostgreSQL (in
-// memory the projection runs its own tree), so the shape is chosen for the SQL
-// it becomes, not for what .NET would compute with it. The interpreter's
+// translator renders it. A shape is chosen for the SQL it becomes, not for
+// what .NET would compute with it: in memory the projection runs its own
+// tree, and a function of operands that read no row, which the translator
+// computes in .NET before it writes the statement, is not rewritten, so the
+// translator computes it with the interpreter's function. The interpreter's
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
@@ -176,12 +178,18 @@ internal static class Functions
             Temporal.StartOfSecond,
     };
 
+    // A call whose operands the translator may compute itself is left as it
+    // is: the translator then calls the interpreter's function, which gives
+    // the specification's result, where a shape would be computed with
+    // .NET's meaning of it (string.Length counts UTF-16 units, IndexOf and
+    // ToString follow the culture, long.MinValue % -1 overflows).
     public static Expression? Rewritten(MethodCallExpression call)
     {
-        return All.TryGetValue(
-            Key(call.Method),
-            out Func<MethodCallExpression, Expression?>? rule
-        )
+        return
+            All.TryGetValue(
+                Key(call.Method),
+                out Func<MethodCallExpression, Expression?>? rule
+            ) && !call.Arguments.All(Closed.IsFolded)
             ? rule(call)
             : null;
     }

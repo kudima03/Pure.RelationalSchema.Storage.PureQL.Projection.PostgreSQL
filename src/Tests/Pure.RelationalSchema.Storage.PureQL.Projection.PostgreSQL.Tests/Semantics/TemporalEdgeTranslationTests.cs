@@ -560,10 +560,8 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
 
     // Parameters bound to a time and a datetime finer than a microsecond (a
     // parameter carries up to seven digits of a second): a function of the
-    // parameter alone is computed by the translator in .NET, and of the
-    // parameter through a value PostgreSQL computes, by PostgreSQL, which
-    // keeps microseconds; the rewritten functions give the interpreter's
-    // result either way.
+    // parameter alone is computed by the translator in .NET, with the
+    // interpreter's function, which the rewriter leaves for it.
     public static TheoryData<string> OfFineParameters =>
         [
             Unary("startOfHour", "time", false, Parameter("fine_time", "time")),
@@ -580,6 +578,17 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
             Unary("startOfSecond", "datetime", false, Parameter("last_at", "datetime")),
             Unary("startOfWeek", "date", false, Parameter("leap_day", "date")),
             Unary("dayOfWeek", "integer", false, Parameter("leap_day", "date")),
+        ];
+
+    [Theory]
+    [MemberData(nameof(OfFineParameters))]
+    public void FunctionOfAFineParameterIsTranslatedAsInMemory(string expression)
+    {
+        _ = WithParameters(Valued(expression), QueryExecution.Translated);
+    }
+
+    public static TheoryData<string> OfShiftedFineParameters =>
+        [
             Unary("startOfHour", "time", false, Shifted(Parameter("fine_time", "time"))),
             Unary(
                 "startOfSecond",
@@ -601,27 +610,32 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
             ),
         ];
 
+    // A time parameter finer than a microsecond through a value PostgreSQL
+    // would compute (the parameter plus id x 0 seconds): PostgreSQL's time
+    // keeps microseconds, so the translator refuses the time, and the query
+    // runs in memory, where every tick is kept, also under a rewritten
+    // function.
     [Theory]
-    [MemberData(nameof(OfFineParameters))]
-    public void FunctionOfAFineParameterIsTranslatedAsInMemory(string expression)
+    [MemberData(nameof(OfShiftedFineParameters))]
+    public void FunctionOfAFineTimePostgreSqlWouldComputeRunsInMemory(string expression)
     {
-        _ = WithParameters(Valued(expression), QueryExecution.Translated);
+        _ = WithParameters(Valued(expression), QueryExecution.InMemory);
     }
 
-    // A time parameter finer than a microsecond, through a value PostgreSQL
-    // computes (the parameter plus id x 0 seconds), is truncated to the
-    // microsecond, where the interpreter keeps every tick: 23:59:59.9999995
-    // is read back 23:59:59.999999. This package rewrites nothing in that
-    // query (the translator writes the time literal with six digits); the
-    // rewritten functions over it hide the difference (see above).
-    [Fact(
-        Skip = "Bug (upstream translator): a time parameter finer than a microsecond is truncated when the query is translated"
-    )]
-    public void FineTimeParameterKeepsItsTicksWhenTranslated()
+    // 23:59:59.9999995 is read back with its seven digits: an earlier
+    // translator wrote the time literal with six, and the query read
+    // 23:59:59.999999. This package rewrites nothing in the query.
+    [Fact]
+    public void FineTimeParameterKeepsItsTicks()
     {
-        _ = WithParameters(
+        IReadOnlyList<string> rows = WithParameters(
             Valued(Shifted(Parameter("fine_time", "time"))),
-            QueryExecution.Translated
+            QueryExecution.InMemory
+        );
+
+        Assert.All(
+            rows.Skip(1),
+            row => Assert.EndsWith(".9999995", row, StringComparison.Ordinal)
         );
     }
 

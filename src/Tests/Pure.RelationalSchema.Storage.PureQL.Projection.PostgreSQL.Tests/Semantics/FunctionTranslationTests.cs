@@ -258,12 +258,10 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
         _ = Translation.Translated(_database, Valued(expression));
     }
 
-    // Translated, a stored datetime is read without its fraction of a
-    // second, also where this package rewrites nothing (a field selected as
-    // it is): 2024-02-29T23:59:59.999999Z is read 2024-02-29T23:59:59Z.
-    [Fact(
-        Skip = "A stored datetime is read without its fraction of a second when the query is translated"
-    )]
+    // Translated, a stored datetime is read with its fraction of a second,
+    // which an earlier provider dropped: 2024-02-29T23:59:59.999999Z has
+    // 999999 microseconds.
+    [Fact]
     public void MicrosecondOfADatetimeIsComputedByPostgreSqlAsInMemory()
     {
         _ = Translation.Translated(

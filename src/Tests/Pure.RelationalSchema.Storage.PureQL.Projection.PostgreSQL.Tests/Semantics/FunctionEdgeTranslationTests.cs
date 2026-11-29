@@ -317,16 +317,12 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
             Round("decimal", Row("decimal", "\"-150\""), "-2", "halfEven"),
         ];
 
-    // A decimal that is a whole number is written by the translator as an
-    // integer literal, so the interpreter's own shape for negative digits,
-    // Math.Round(x / 100, mode) * 100, divides integers in PostgreSQL:
-    // round(-250, -2) is translated -200 (in memory -300), and half to even
-    // fails the statement ("function mod(double precision, integer) does not
-    // exist", TRUNC of an integer being a double). Not a shape this package
-    // writes: the interpreter's tree and the translator's literal.
-    [Theory(
-        Skip = "Bug (upstream translator): a whole decimal is written as an integer literal, so round to negative digits divides integers"
-    )]
+    // A decimal that is a whole number, through the interpreter's own shape
+    // for negative digits, Math.Round(x / 100, mode) * 100: round(-250, -2)
+    // is -300, also half to even. Not a shape this package writes: an
+    // earlier translator wrote the decimal as an integer literal and divided
+    // integers.
+    [Theory]
     [MemberData(nameof(WholeDecimals))]
     public void RoundOfAWholeDecimalToNegativeDigitsIsAsInMemory(string expression)
     {
@@ -340,13 +336,11 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         ];
 
     // round(9999999999999999999999999999, -28) is 10^28, outside the
-    // specification's decimals: in memory it fails (OverflowException "A
-    // decimal of magnitude 10^28 or more"); translated, PostgreSQL's numeric
-    // has no such bound and the row reads 10000000000000000000000000000. The
-    // shape is the interpreter's own Math.Round, not one this package writes.
-    [Theory(
-        Skip = "Bug (upstream translator): a rounded decimal of 10^28 is returned by PostgreSQL where the specification fails"
-    )]
+    // specification's decimals: it fails in memory (OverflowException "A
+    // decimal of magnitude 10^28 or more") and translated, where PostgreSQL's
+    // numeric has no such bound of its own. The shape is the interpreter's
+    // own Math.Round, not one this package writes.
+    [Theory]
     [MemberData(nameof(OutOfRange))]
     public void RoundOutOfTheRangeOfADecimalFailsInPostgreSql(string expression)
     {
@@ -446,13 +440,9 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // A null digits parameter makes the whole result null in memory. The
-    // rewriter reads the parameter's value to choose the shape and throws
-    // InvalidOperationException ("Cannot read the Value property of a
-    // Nullable object that has no value") out of the provider. Observed: the
-    // query fails; expected: null in every row.
-    [Fact(
-        Skip = "Bug: a null digits parameter of round (integer) throws InvalidOperationException instead of giving null"
-    )]
+    // rewriter has no value of the parameter to choose a shape by, and keeps
+    // the call: null in every row.
+    [Fact]
     public void RoundOfAnIntegerToNullDigitsIsNullAsInMemory()
     {
         _ = SameWith(
@@ -461,17 +451,13 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    [Fact(
-        Skip = "Bug: a null digits parameter of truncate (integer) throws InvalidOperationException instead of giving null"
-    )]
+    [Fact]
     public void TruncateOfAnIntegerToNullDigitsIsNullAsInMemory()
     {
         _ = SameWith(Truncate("integer", Field("n"), NullableParam("d")), NullDigits());
     }
 
-    [Fact(
-        Skip = "Bug: a null digits parameter of truncate (decimal) throws InvalidOperationException instead of giving null"
-    )]
+    [Fact]
     public void TruncateOfADecimalToNullDigitsIsNullAsInMemory()
     {
         _ = SameWith(
@@ -482,10 +468,8 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
 
     // The interpreter's own shape for a decimal (Math.Round over digits read
     // from @d, not a call this package rewrites) is translated with the null
-    // parameter written untyped: "operator does not exist: text >= integer".
-    [Fact(
-        Skip = "Bug (upstream translator): a null digits parameter of round (decimal) fails the statement (text >= integer)"
-    )]
+    // parameter written with its type.
+    [Fact]
     public void RoundOfADecimalToNullDigitsIsNullAsInMemory()
     {
         _ = SameWith(
@@ -517,12 +501,11 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         _ = SameWith(expression, Parameters("abcb", "b", 1.25m, 0.5m));
     }
 
-    // The operand is a parameter, so the translator computes the rewritten
-    // shape in .NET before it writes the statement: string.Length counts
-    // UTF-16 units. Translated: 4 in every row; in memory: 3 (code points).
-    [Fact(
-        Skip = "Bug: length of a parameter is computed by .NET (UTF-16 units, 4) instead of code points (3)"
-    )]
+    // The operand is a parameter, so the translator computes the call in
+    // .NET before it writes the statement; the call is kept the
+    // interpreter's, which counts code points, 3 in every row, where
+    // string.Length counts 4 UTF-16 units.
+    [Fact]
     public void LengthOfAParameterOutsideTheBasicPlaneCountsCodePoints()
     {
         _ = SameWith(
@@ -531,11 +514,10 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The operands are parameters, so the translator computes IndexOf + 1 in
-    // .NET: a UTF-16 index. Translated: 4; in memory: 3 (code points).
-    [Fact(
-        Skip = "Bug: position over parameters is computed by .NET IndexOf (UTF-16 index, 4) instead of code points (3)"
-    )]
+    // The operands are parameters, so the translator computes the call in
+    // .NET: 3, a position in code points, where IndexOf + 1 is 4, a UTF-16
+    // index.
+    [Fact]
     public void PositionOfParametersOutsideTheBasicPlaneCountsCodePoints()
     {
         _ = SameWith(
@@ -544,12 +526,11 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The operands are parameters, so the translator computes IndexOf in .NET
-    // with the current culture's linguistic comparison, which ignores a soft
-    // hyphen: translated 1; in memory 0 (the code point is not in "abc").
-    [Fact(
-        Skip = "Bug: position over parameters is computed by culture-sensitive .NET IndexOf (soft hyphen found at 1, expected 0)"
-    )]
+    // The operands are parameters, so the translator computes the call in
+    // .NET: 0, as the code point is not in "abc", where IndexOf with the
+    // current culture's linguistic comparison, which ignores a soft hyphen,
+    // gives 1.
+    [Fact]
     public void PositionOfParametersMatchesCodePointsNotCollation()
     {
         _ = SameWith(
@@ -585,12 +566,10 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The operand is a parameter, so the translator computes long.ToString()
-    // in .NET with the current culture: under sv-SE the minus sign is U+2212.
-    // Translated: "−12"; in memory: "-12".
-    [Fact(
-        Skip = "Bug: asString of an integer parameter is computed by .NET ToString() in the current culture (sv-SE: U+2212 minus)"
-    )]
+    // The operand is a parameter, so the translator computes the call in
+    // .NET: "-12" in any culture, where long.ToString() under sv-SE writes
+    // the minus sign U+2212.
+    [Fact]
     public void AsStringOfANegativeIntegerParameterIsItsLiteralInAnyCulture()
     {
         CultureInfo culture = CultureInfo.CurrentCulture;
@@ -630,14 +609,12 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // A midpoint by less than the last place PostgreSQL's numeric division
-    // keeps: round(250.0000000000000000000000001, -2, halfEven) is 300 in
-    // memory; the interpreter's tree divides by 100 (numeric /, rounded to
-    // the operand's scale), so PostgreSQL sees 2.5, rounds it to even and
-    // gives 200. The division is the interpreter's and the translator's (the
-    // README's known gap), not a shape of this package.
-    [Fact(
-        Skip = "Bug (upstream): round to negative digits divides in numeric /, translated 200 instead of 300"
-    )]
+    // keeps of itself: round(250.0000000000000000000000001, -2, halfEven) is
+    // 300. The interpreter's tree divides by 100, which the translator
+    // (since 0.1.0-preview.0.10.1) writes with the places of a decimal, so
+    // PostgreSQL does not see 2.5 and round it to even. The division is the
+    // interpreter's and the translator's, not a shape of this package.
+    [Fact]
     public void RoundToNegativeDigitsJustAboveAMidpointIsExact()
     {
         _ = Translation.Translated(

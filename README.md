@@ -17,7 +17,7 @@ IStoredSchemaDataSet stored = new PostgreSqlStoredSchemaDataSet(schema, connecti
 PureQLProjection projection = new([new PureQLPostgreSqlSchemaDataSet(stored)], query);
 ```
 
-`PureQLPostgreSqlSchemaDataSet` is its origin in every respect but one: each of its tables has a provider that rewrites the tree it is given and hands it to the origin's provider. Its schema, tables, rows and asynchronous rows are the origin's, LINQ composed over a table runs on the origin's provider, and a table held in memory (LINQ to Objects) is the origin's table itself. A query the origin's provider refuses still runs in memory, from the interpreter's own tree, so the result is the same with or without this package; only more of it runs in PostgreSQL. It composes with the interpreter's `PureQLFilteredSchemaDataSet` in either order.
+`PureQLPostgreSqlSchemaDataSet` is its origin in every respect but one: each of its tables has a provider that rewrites the tree it is given and hands it to the origin's provider. Its schema, tables, rows and asynchronous rows are the origin's, LINQ composed over a table runs on the origin's provider (also where a lambda captures the table), and a table whose provider runs a tree in .NET, one held in memory (LINQ to Objects) or read from a `PureQLProjection`, is the origin's table itself. A query the origin's provider refuses still runs in memory, from the interpreter's own tree, so the result is the same with or without this package; only more of it runs in PostgreSQL. It composes with the interpreter's `PureQLFilteredSchemaDataSet` in either order: the condition of a filtered table is rewritten with the rest of the tree, and where the dataset is the outer one, a filtered table is read from PostgreSQL under its condition (see *Known gaps* for a condition PostgreSQL cannot compute).
 
 ## What runs in PostgreSQL
 
@@ -33,11 +33,14 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | Frames of rows | `ROWS BETWEEN n PRECEDING AND m FOLLOWING`; the whole partition is `UNBOUNDED` on both sides |
 | Ranges of numbers, days, seconds, months | `RANGE BETWEEN` an offset or an interval; `"all"` over a key that may be null is a distance past every value, as `UNBOUNDED` would reach the null keys |
 | Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
+| The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `modulo`, `integerDivide` | numeric `%`, exact, and an exact division of a multiple |
 | `round`, `truncate` with literal or parameter `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder |
 | `quarter`, `dayOfWeek`, `microsecond`, `startOfYear` ... `startOfSecond` without a zone | built from `EXTRACT`ed parts with `MAKE_DATE`, `MAKE_TIME`, `MAKE_TIMESTAMP` |
+
+A function whose operands read no row (literals and parameters) is not rewritten: the translator computes such a part of a tree in .NET before it writes the statement, where a BCL shape has .NET's meaning (`string.Length` counts UTF-16 units, `IndexOf` and `ToString` follow the culture), so it is left the interpreter's own function, which the translator then calls. The remainder of two such integers is the interpreter's `Modulo` for the same reason (`long.MinValue % -1` overflows in .NET).
 
 Left in memory on purpose, as PostgreSQL computes them otherwise:
 
@@ -47,19 +50,21 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
 - `asString` of a `decimal`, `boolean`, `date`, `time` or `datetime`, and every reading of text (`as...`, `tryAs...`), whose casts accept spellings the specification rejects;
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
-- `round` and `truncate` with computed `digits`, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts.
+- `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
+- a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.12.0 refuses 187 on its own and 147 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.0 refuses 187 on its own and 147 through this dataset.
 
 ## Known gaps outside this package
 
-- The translator renders the interpreter's decimal division (and `average` over a group or all rows) as PostgreSQL's numeric division and `AVG`, which keep about 20 significant digits where the specification rounds once to 28. A translated query that divides decimals differs from the in-memory result in its last digits, with or without this package.
-- Translated, a stored `datetime` is read without its fraction of a second.
+- The translator renders the interpreter's decimal division as PostgreSQL's numeric division rounded to the places of a `System.Decimal`, which is the specification's quotient. Arithmetic over several quotients (a long list of operands, a quotient among the terms of a sum) can still differ from the in-memory result in its last digit, with or without this package: 3 of the 386 samples do.
+- The interpreter rounds the bound of a decimal range to 28 digits, where the specification compares the exact bound, as PostgreSQL does: `1.5` is in the window of `2.25` with `preceding` `0.7499999999999999999999999999` in memory and outside it translated ([interpreter #293](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection/issues/293)).
+- `new PureQLPostgreSqlSchemaDataSet(new PureQLFilteredSchemaDataSet(...))`: a query that runs in memory reads a filtered table from PostgreSQL under its condition, so a condition PostgreSQL cannot compute even rewritten (`upper(label) = 'APPLE'`) fails that query with `NotSupportedException`, as enumerating the filtered table itself does. The interpreter filters the stored rows in memory for its own filtered table only, which it does in the other order: `new PureQLFilteredSchemaDataSet(new PureQLPostgreSqlSchemaDataSet(...), ...)`.
 
 ## Dependencies
 
-- `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.7.0.1
-- `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.10.0
+- `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.7.1.0
+- `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.11.0
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework

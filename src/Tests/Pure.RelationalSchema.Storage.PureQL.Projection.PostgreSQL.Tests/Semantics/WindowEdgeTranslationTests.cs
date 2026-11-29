@@ -392,6 +392,19 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Equal("7 | 9", rows[7]);
     }
 
+    // And compare by code point: U+FF5A is less than the label of id 5,
+    // which starts with U+1F600.
+    [Fact]
+    public void StringsOutsideTheBasicPlaneCompareByCodePoint()
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Valued(Compare("lessThan", Str("\uFF5A"), Field("label")))
+        );
+
+        Assert.Equal("5 | True", rows[5]);
+    }
+
     // Partition keys equal in the specification are one partition: a decimal
     // 1 and a product of 1.0, nulls; keys that differ in case, in a time, or
     // in a uuid are not.
@@ -713,10 +726,12 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
     // 1.5 is not within 0.7499999999999999999999999999 of 2.25. PostgreSQL
     // (numeric) leaves it out, count 1; the interpreter computes the bound
     // 2.25 - 0.7499999999999999999999999999 as a decimal of 28 digits, which
-    // rounds it to 1.5, and counts 3 (RangeBounds.Moved, Exact.Add).
+    // rounds it to 1.5, and counts 3 (RangeBounds.Moved, Exact.Add), still
+    // in 0.1.0-preview.7.1.0.
     [Fact(
-        Skip = "Bug (interpreter): a decimal range bound is rounded to 28 digits "
-            + "in memory (count 3), exact in PostgreSQL (count 1)"
+        Skip = "Bug (interpreter, kudima03/Pure.RelationalSchema.Storage.PureQL.Projection#293, open): "
+            + "a decimal range bound is rounded to 28 digits in memory (count 3), "
+            + "exact in PostgreSQL (count 1)"
     )]
     public void RangeOfADecimalDistanceIsExact()
     {
@@ -852,16 +867,12 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
     // A decimal sum is computed from the exact values and rounded once to 28
     // significant digits: 1 + 3 x 0.0000000000000000000000000001 is
     // 1.0000000000000000000000000003, 29 digits, which rounds to 1; and a sum
-    // of magnitude 10^28 or more is an error. Observed: PostgreSQL's SUM of
-    // numeric is exact and System.Decimal holds 29 digits below 7.9 x 10^28,
-    // so the translated sum is 1.0000000000000000000000000003 (expected 1),
-    // and 4 x 9999999999999999999999999999 is returned as
-    // 39999999999999999999999999996 where the interpreter fails. A grouped
-    // sum, which this package does not rewrite, translates the same way.
-    [Fact(
-        Skip = "Bug (translator): a decimal SUM over a window is not rounded to "
-            + "28 significant digits (1.0000000000000000000000000003, expected 1)"
-    )]
+    // of magnitude 10^28 or more is an error. PostgreSQL's SUM of numeric is
+    // exact and System.Decimal holds 29 digits below 7.9 x 10^28, so the
+    // result is rounded when it is read back, and
+    // 4 x 9999999999999999999999999999 fails as in memory. A grouped sum,
+    // which this package does not rewrite, translates the same way.
+    [Fact]
     public void SumOfDecimalsIsRoundedToTheDecimalPrecision()
     {
         string value = If(
@@ -887,10 +898,7 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Equal("1 | 1", rows[1]);
     }
 
-    [Fact(
-        Skip = "Bug (translator): a decimal SUM over a window of magnitude 10^28 "
-            + "or more is returned (39999999999999999999999999996) instead of failing"
-    )]
+    [Fact]
     public void SumOfDecimalsPastTheirRangeFailsInBoth()
     {
         Translation.Fails(
