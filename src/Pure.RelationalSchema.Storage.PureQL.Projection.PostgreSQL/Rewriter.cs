@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using Linq.Expressions.Translation.PostgreSql;
@@ -7,7 +8,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // Rewrites a projection's tree for the origin's provider, bottom up: every
 // RewritingTable becomes the origin's expression, rewritten in its turn (the
 // Where of a filtered table holds the interpreter's functions too), also
-// where LINQ captured the table in a lambda; and every call of the
+// where LINQ reads the table in a lambda (Held); and every call of the
 // interpreter's operators and functions that PostgreSQL computes exactly as
 // the PureQL specification defines becomes the translator's marker or a BCL
 // shape the translator renders as that SQL (Windows, Recursion, Functions).
@@ -35,18 +36,34 @@ internal sealed class Rewriter : ExpressionVisitor
         [typeof(long), typeof(long)]
     )!;
 
+    // Whether a capture is being evaluated on this thread: what it calls may
+    // hand a tree to a RewritingProvider, whose rewriter then evaluates no
+    // capture, so a method that gives a query of a call to itself is not
+    // called without end.
+    [ThreadStatic]
+    private static bool _evaluating;
+
     private Rewriter() { }
 
     public static Expression Rewritten(Expression tree)
     {
-        return new Rewriter().Visit(tree);
+        return new Rewriter().Visit(tree)!;
+    }
+
+    public override Expression? Visit(Expression? node)
+    {
+        Expression? visited = base.Visit(node);
+
+        return visited is not null && Held(visited) is RewritingTable table
+            ? Captured(table, visited.Type)
+            : visited;
     }
 
     protected override Expression VisitConstant(ConstantExpression node)
     {
         return node.Value switch
         {
-            RewritingTable table => Visit(table.Origin.Expression),
+            RewritingTable table => Visit(table.Origin.Expression)!,
             StringComparer comparer
                 when ReferenceEquals(comparer, StringComparer.Ordinal)
                     && node.Type.IsInstanceOfType(PostgreSqlCollation.C) =>
@@ -69,13 +86,82 @@ internal sealed class Rewriter : ExpressionVisitor
             : base.VisitMember(node);
     }
 
+    // A stored table is a constant of any type it has; the query of a
+    // filtered table, rewritten, is no value, and is converted.
     private Expression Captured(RewritingTable table, Type type)
     {
-        Expression origin = Visit(table.Origin.Expression);
+        Expression origin = Visit(table.Origin.Expression)!;
 
-        return type.IsAssignableFrom(origin.Type)
-            ? origin
-            : Expression.Constant(table.Stored, type);
+        return type.IsAssignableFrom(origin.Type) ? origin
+            : origin is ConstantExpression ? Expression.Constant(table.Stored, type)
+            : Expression.Convert(origin, type);
+    }
+
+    // The table a lambda reads otherwise than as a local: a member of a
+    // captured object, a static, an indexer or a method that returns it, a
+    // delegate, a conversion of one of them. The origin's provider evaluates
+    // such a capture and takes the tree of the query it holds, and a
+    // RewritingTable holds none it knows; so the capture is evaluated here
+    // as it is there: one that reads no parameter, of a type a table has,
+    // and no query operator, which is a part of the tree. One that refuses
+    // to be called (NotSupportedException) is left to the provider.
+    private static RewritingTable? Held(Expression node)
+    {
+        if (
+            _evaluating
+            || !IsCapture(node)
+            || !IsQuery(node.Type)
+            || !node.Type.IsAssignableFrom(typeof(RewritingTable))
+            || !Closed.Is(node)
+        )
+        {
+            return null;
+        }
+
+        _evaluating = true;
+
+        try
+        {
+            return Closed.Value<object?>(node) as RewritingTable;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        finally
+        {
+            _evaluating = false;
+        }
+    }
+
+    private static bool IsCapture(Expression node)
+    {
+        return node switch
+        {
+            MemberExpression or InvocationExpression => true,
+            UnaryExpression { NodeType: ExpressionType.Convert } conversion => IsCapture(
+                conversion.Operand
+            ),
+            MethodCallExpression call => !IsOperator(call.Method.DeclaringType),
+            _ => false,
+        };
+    }
+
+    // The query operators of LINQ, of the interpreter and of the translator
+    // are the tree, not captures of a query.
+    private static bool IsOperator(Type? owner)
+    {
+        return owner == typeof(Queryable)
+            || owner == typeof(Enumerable)
+            || owner?.Assembly == typeof(PureQLProjection).Assembly
+            || owner?.Assembly == typeof(PostgreSqlWindows).Assembly;
+    }
+
+    // A query, or a sequence typed by an interface a query implements.
+    private static bool IsQuery(Type type)
+    {
+        return type.IsAssignableTo(typeof(IQueryable))
+            || (type.IsInterface && type.IsAssignableTo(typeof(IEnumerable)));
     }
 
     // The remainder of two integers is % in a tree, and the interpreter's

@@ -5,7 +5,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // The parts and periods of dates and times without a zone, built from the
 // parts PostgreSQL extracts (EXTRACT, as integers) and the constructors the
 // translator writes as MAKE_DATE, MAKE_TIME and MAKE_TIMESTAMP: a datetime is
-// read and built in UTC, as a timestamp holds it.
+// read and built in UTC, as a timestamp holds it, and of the kind Utc, as
+// every datetime of a tree is: one value of two kinds (a coalesce, a column
+// of a union) is a column of no type to the translator.
 internal static class Temporal
 {
     // quarter: (month - 1) / 3 + 1, in integers.
@@ -143,6 +145,8 @@ internal static class Temporal
         );
     }
 
+    private static ConstantExpression Zero { get; } = Expression.Constant(0);
+
     // A day of the operand's type, a date or midnight of a datetime.
     private static Expression Day(
         Expression operand,
@@ -151,25 +155,42 @@ internal static class Temporal
         Expression day
     )
     {
+        return operand.Type == typeof(DateTime)
+            ? Instant(year, month, day, Zero, Zero, Zero)
+            : Expression.New(
+                typeof(DateOnly).GetConstructor([typeof(int), typeof(int), typeof(int)])!,
+                year,
+                month,
+                day
+            );
+    }
+
+    // new DateTime(year, month, day, hour, minute, second, DateTimeKind.Utc).
+    private static Expression Instant(params Expression[] parts)
+    {
         return Expression.New(
-            operand.Type.GetConstructor([typeof(int), typeof(int), typeof(int)])!,
-            year,
-            month,
-            day
+            typeof(DateTime).GetConstructor([
+                typeof(int),
+                typeof(int),
+                typeof(int),
+                typeof(int),
+                typeof(int),
+                typeof(int),
+                typeof(DateTimeKind),
+            ])!,
+            [.. parts, Expression.Constant(DateTimeKind.Utc)]
         );
     }
 
     // The time or the datetime with its clock parts after the named ones zero:
     // new TimeOnly(hour, minute, second) or new DateTime(year, month, day,
-    // hour, minute, second).
+    // hour, minute, second, DateTimeKind.Utc).
     private static Expression Clock(Expression operand, params string[] parts)
     {
         string[] clock = ["Hour", "Minute", "Second"];
         Expression[] kept =
         [
-            .. clock.Select(part =>
-                parts.Contains(part) ? Part(operand, part) : Expression.Constant(0)
-            ),
+            .. clock.Select(part => parts.Contains(part) ? Part(operand, part) : Zero),
         ];
 
         return operand.Type == typeof(TimeOnly)
@@ -177,21 +198,11 @@ internal static class Temporal
                 typeof(TimeOnly).GetConstructor([typeof(int), typeof(int), typeof(int)])!,
                 kept
             )
-            : Expression.New(
-                typeof(DateTime).GetConstructor([
-                    typeof(int),
-                    typeof(int),
-                    typeof(int),
-                    typeof(int),
-                    typeof(int),
-                    typeof(int),
-                ])!,
-                [
-                    Part(operand, "Year"),
-                    Part(operand, "Month"),
-                    Part(operand, "Day"),
-                    .. kept,
-                ]
-            );
+            : Instant([
+                Part(operand, "Year"),
+                Part(operand, "Month"),
+                Part(operand, "Day"),
+                .. kept,
+            ]);
     }
 }

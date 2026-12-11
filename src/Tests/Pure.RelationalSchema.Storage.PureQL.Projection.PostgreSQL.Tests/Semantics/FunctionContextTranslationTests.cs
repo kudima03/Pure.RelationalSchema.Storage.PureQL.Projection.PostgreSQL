@@ -689,19 +689,13 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // Temporal.Day and Temporal.Clock build a datetime with the constructors
-    // without a kind, an Unspecified one, where every other datetime of a
-    // tree is UTC; the translator refuses a value that is of one kind on some
-    // rows and of the other on others, so the start of a period of a datetime
-    // next to another datetime in one value (a literal in coalesce, greatest,
-    // least, or in the same column of another input of a set operation) runs
-    // in memory.
-    [Theory(
-        Skip = "Bug: startOfYear ... startOfSecond of a datetime (but startOfWeek and "
-            + "startOfDay) beside another datetime in one value is refused (a DateTime "
-            + "of the kind Utc on some rows and Unspecified on others): InMemory, "
-            + "expected Translated"
-    )]
+    // The start of a period of a datetime next to another datetime in one
+    // value (a literal in coalesce, greatest, least, or in the same column of
+    // another input of a set operation): the translator refuses a value that
+    // is of the kind Utc on some rows and Unspecified on others, so
+    // Temporal builds a datetime of the kind Utc, as every other datetime of
+    // a tree is.
+    [Theory]
     [MemberData(nameof(OfTwoKinds))]
     public void StartOfADatetimeBesideAnotherDatetimeIsComputedByPostgreSql(
         string value,

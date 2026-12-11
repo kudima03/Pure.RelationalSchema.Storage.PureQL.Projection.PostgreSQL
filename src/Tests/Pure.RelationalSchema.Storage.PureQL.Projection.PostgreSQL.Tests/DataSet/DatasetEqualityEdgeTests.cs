@@ -8,14 +8,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.DataS
 // datasets of different origins are not.
 public sealed class DatasetEqualityEdgeTests
 {
-    // The record compares its fields: the origin, and the dictionary of the
-    // origin's tables each dataset builds for itself, which is equal to
-    // itself only.
-    private const string Reference =
-        "Bug: two datasets of one origin are not equal, as each holds a dictionary "
-        + "of tables of its own, compared by reference: false, expected true";
-
-    [Fact(Skip = Reference)]
+    // The dataset compares its origin, not the dictionary of the origin's
+    // tables each dataset builds for itself, which is equal to itself only.
+    [Fact]
     public void DatasetsOfOneOriginAreEqual()
     {
         IStoredSchemaDataSet origin = RefusingTable.Schema(
@@ -34,7 +29,7 @@ public sealed class DatasetEqualityEdgeTests
         );
     }
 
-    [Fact(Skip = Reference)]
+    [Fact]
     public void DatasetsOfOneOriginStayEqualOnceTheirTablesAreRead()
     {
         IStoredSchemaDataSet origin = RefusingTable.Schema(

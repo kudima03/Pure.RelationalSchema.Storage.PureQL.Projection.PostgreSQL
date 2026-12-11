@@ -418,7 +418,7 @@ public sealed class WindowEdgeTests
                 PureQLRangeUnit.Number,
                 null,
                 PureQLRangeUnit.Number,
-                "RANGE BETWEEN 9223372036854775807 PRECEDING AND 9223372036854775807 FOLLOWING"
+                "RANGE BETWEEN 9223372036854775807 PRECEDING AND 79228162514264337593543950335 FOLLOWING"
             },
             {
                 false,

@@ -19,12 +19,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
-    private const string Unreplaced =
-        "Bug: a table of the dataset reached in a lambda otherwise than as a local "
-        + "(a member of a captured object, a static, a call) stays a RewritingTable: "
-        + "NotSupportedException (reads sources other than stored tables), expected "
-        + "the count the origin gives over its own table";
-
     private static IStoredTableDataSet? _shared;
 
     private readonly PostgreSqlDatabase _database = database;
@@ -68,12 +62,11 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
         });
     }
 
-    // The table is a property of an object the lambda captures.
-    // Rewriter.VisitMember replaces a table only where it is a field of a
-    // closure constant; reached any other way the RewritingTable stays in the
-    // tree, and the origin's provider, which evaluates the closed part to a
-    // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    // The table is a property of an object the lambda captures: the
+    // origin's provider evaluates such a closed part to the table it holds,
+    // and the rewriter does first, as the provider does not know a
+    // RewritingTable (Rewriter.Held).
+    [Fact]
     public void TableOfAPropertyOfACapturedObjectIsTheOrigins()
     {
         AssertSame(table =>
@@ -89,7 +82,7 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     // closure constant; reached any other way the RewritingTable stays in the
     // tree, and the origin's provider, which evaluates the closed part to a
     // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    [Fact]
     public void TableOfAFieldOfACapturedObjectIsTheOrigins()
     {
         AssertSame(table =>
@@ -103,7 +96,7 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     // closure constant; reached any other way the RewritingTable stays in the
     // tree, and the origin's provider, which evaluates the closed part to a
     // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    [Fact]
     public void TableReturnedByAMethodOfACapturedObjectIsTheOrigins()
     {
         AssertSame(table =>
@@ -117,7 +110,7 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     // closure constant; reached any other way the RewritingTable stays in the
     // tree, and the origin's provider, which evaluates the closed part to a
     // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    [Fact]
     public void TableOfAStaticFieldIsTheOrigins()
     {
         AssertSame(table =>
@@ -131,7 +124,7 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     // closure constant; reached any other way the RewritingTable stays in the
     // tree, and the origin's provider, which evaluates the closed part to a
     // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    [Fact]
     public void TableOfAStaticPropertyIsTheOrigins()
     {
         AssertSame(table =>
@@ -167,7 +160,7 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
     // closure constant; reached any other way the RewritingTable stays in the
     // tree, and the origin's provider, which evaluates the closed part to a
     // table it does not know, refuses a query it runs over its own table.
-    [Fact(Skip = Unreplaced)]
+    [Fact]
     public void TableReadFromTheCapturedDatasetIsTheOrigins()
     {
         IStoredSchemaDataSet dataset = new PureQLPostgreSqlSchemaDataSet(Stored);
@@ -255,14 +248,10 @@ public sealed class CompositionEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Equal(expected, table.AsEnumerable().Count());
     }
 
-    // Rewriter.Captured hands the provider the stored (here the filtered)
-    // table as a constant where the lambda holds the table by its own type,
-    // which the origin's expression is not: the filter is then the filtered
-    // table's own, not rewritten, and the provider refuses its function.
-    [Fact(
-        Skip = "Bug: the filter of a filtered table of the dataset captured in a lambda "
-            + "is not rewritten: NotSupportedException (PureQLText.Length), expected 8"
-    )]
+    // The lambda holds the table by its own type, which the query of a
+    // filtered table is not: the rewritten query is converted to it, so the
+    // filter's function is rewritten here too (Rewriter.Captured).
+    [Fact]
     public void CapturedTableFilteredByARewrittenFunctionIsFiltered()
     {
         IStoredTableDataSet table = new PureQLPostgreSqlSchemaDataSet(

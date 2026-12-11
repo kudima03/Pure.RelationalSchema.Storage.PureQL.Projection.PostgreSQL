@@ -8,16 +8,11 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // Windows of trees written by hand, whose lambdas are not written in place:
 // a lambda held as a constant or read from a captured variable, and a sort
 // key that is a captured delegate. The interpreter writes none of them; the
-// rewriter keeps what it cannot read, as it keeps any other call, and the
-// provider then refuses the tree.
+// rewriter keeps a window whose lambdas are no part of the tree, as it keeps
+// any other call, and the provider then refuses the tree.
 public sealed class HandWrittenWindowEdgeTests
 {
     private const string Marker = "PostgreSqlWindows.Over(";
-
-    private const string Cast =
-        "Bug: Windows.Lambda casts a lambda argument that is not written in place "
-        + "(a constant, a captured variable, a captured delegate as a sort key): "
-        + "InvalidCastException, expected the window rewritten or kept";
 
     private static readonly Expression<Func<Reading, long>> PartitionBy = row => row.Id;
 
@@ -34,13 +29,12 @@ public sealed class HandWrittenWindowEdgeTests
 
     // Each lambda of the window the rewriter reads (the partition, the
     // order, the result) in turn held as a constant, where a tree written in
-    // place holds a quote. Windows.Lambda takes an argument that is no lambda
-    // for a quote of one and casts it.
-    [Theory(Skip = Cast)]
+    // place holds a quote.
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(5)]
-    public void WindowWhoseLambdaIsAConstantIsRewrittenOrKept(int constant)
+    public void WindowWhoseLambdaIsAConstantIsKept(int constant)
     {
         Expression tree = Window(index =>
             index == constant
@@ -48,15 +42,15 @@ public sealed class HandWrittenWindowEdgeTests
                 : Expression.Quote(Lambdas[index])
         );
 
-        AssertRewrittenOrKept(tree);
+        AssertKept(tree);
     }
 
     // Each of them in turn read from a variable the tree captures.
-    [Theory(Skip = Cast)]
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(5)]
-    public void WindowWhoseLambdaIsCapturedIsRewrittenOrKept(int captured)
+    public void WindowWhoseLambdaIsCapturedIsKept(int captured)
     {
         Captured holder = new() { Lambda = Lambdas[captured] };
         Expression tree = Window(index =>
@@ -71,13 +65,13 @@ public sealed class HandWrittenWindowEdgeTests
                 : Expression.Quote(Lambdas[index])
         );
 
-        AssertRewrittenOrKept(tree);
+        AssertKept(tree);
     }
 
     // The sort key of the window's order is a delegate the lambda captures,
-    // not a lambda of the tree: Windows.Key reads it as a lambda.
-    [Fact(Skip = Cast)]
-    public void WindowWhoseSortKeyIsACapturedDelegateIsRewrittenOrKept()
+    // not a lambda of the tree.
+    [Fact]
+    public void WindowWhoseSortKeyIsACapturedDelegateIsKept()
     {
         Func<Reading, long> key = row => row.Id;
         Expression<Func<IEnumerable<Reading>, IEnumerable<Reading>>> orderBy =
@@ -86,7 +80,7 @@ public sealed class HandWrittenWindowEdgeTests
             Expression.Quote(index == 2 ? orderBy : Lambdas[index])
         );
 
-        AssertRewrittenOrKept(tree);
+        AssertKept(tree);
     }
 
     // The peers are the rows equal on every sort key, which the marker's
@@ -134,15 +128,9 @@ public sealed class HandWrittenWindowEdgeTests
             [5] = Result,
         };
 
-    private static void AssertRewrittenOrKept(Expression tree)
+    private static void AssertKept(Expression tree)
     {
-        string rewritten = TreeText.Of(Rewriter.Rewritten(tree));
-
-        Assert.True(
-            rewritten.Contains(Marker, StringComparison.Ordinal)
-                || rewritten == TreeText.Of(tree),
-            rewritten
-        );
+        Assert.Equal(TreeText.Of(tree), TreeText.Of(Rewriter.Rewritten(tree)));
     }
 
     private static MethodCallExpression Window(Func<int, Expression> lambda)
