@@ -19,8 +19,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   as infinitely far). Two things differ, and are written around:
 //   - "All" is UNBOUNDED, which reaches the null keys where the specification
 //     keeps a row whose key is not null out of their window and them out of
-//     its. Over a key that may be null it is a distance past every value of
-//     the key's type instead, which never reaches a null key.
+//     its. Over a key that may be null it is a distance further than any
+//     two values of the key's type are apart instead, which never reaches a
+//     null key.
 //   - PostgreSQL subtracts a distance from a date or a datetime as a
 //     timestamp, which fails before 4714 BC. A distance towards smaller keys
 //     (before the row ascending, after it descending) is written only up to
@@ -123,14 +124,14 @@ internal sealed class Frames
         };
     }
 
-    // A numeric key: "all" over a key that may be null is the largest value of
-    // its type, a distance no two values are apart by more.
+    // A numeric key: "all" over a key that may be null is the largest
+    // decimal, a distance no two values are apart by: two decimals of PureQL
+    // are less than 2 x 10^28 apart, and two integers up to 2^64 - 1, further
+    // than the largest integer, a distance past which the translator orders
+    // an integer key as a numeric.
     private bool Numbers(out PostgreSqlFrame? frame)
     {
-        decimal? all =
-            !NullableKey ? null
-            : KeyValueType == typeof(long) ? long.MaxValue
-            : decimal.MaxValue;
+        decimal? all = NullableKey ? decimal.MaxValue : null;
 
         frame = PostgreSqlFrame.Range(
             -(_frame.Preceding ?? all),

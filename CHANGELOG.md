@@ -5,6 +5,18 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `"all"` in a range over an integer sort key is written as a distance no two integers are apart by (the largest decimal, for which the translator orders the key as a numeric), where the distance 9223372036854775807 left out the rows further away: under `range: {preceding: "all"}` a row whose key is 5 did not count one whose key is -9223372036854775808 ([#13](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/13)).
+- `startOfYear`, `startOfQuarter`, `startOfMonth`, `startOfHour`, `startOfMinute` and `startOfSecond` of a datetime build a datetime of the kind `Utc`, so a query that holds one beside another datetime in one value (`coalesce`, `greatest`, `least`, a column of a set operation) runs in PostgreSQL, where the translator refused a value of two kinds and the query ran in memory.
+- A table of the dataset a lambda reads otherwise than as a captured local (a property or a field of a captured object, a static, an indexer such as `dataset[table]`, a method or a delegate that returns it) is the origin's in the tree, where the origin's provider refused it ("reads sources other than stored tables").
+- The condition of a filtered table under the dataset is rewritten also where a lambda captures the table by its own type (`table.Count(row => table.Any())`), where a function in it stayed the interpreter's and the provider refused the query.
+- A window function read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail is left in memory: PostgreSQL computes a window function for every row, and a division by zero in a partition whose rows do not evaluate the window failed the statement, where the specification raises no error.
+- A hand-written `PureQLWindows.Over` whose lambdas are not written in place (a constant, a captured variable, a captured delegate as a sort key) is left as it is, where the rewriter failed with `InvalidCastException`.
+- Two `PureQLPostgreSqlSchemaDataSet` of one origin are equal, where each compared the dictionary of tables it builds for itself.
+
 ## [0.1.0-preview.0.2.0] - 2026-11-29
 
 ### Changed

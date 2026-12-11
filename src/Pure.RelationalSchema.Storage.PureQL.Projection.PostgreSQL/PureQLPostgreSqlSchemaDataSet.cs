@@ -52,6 +52,22 @@ public sealed record PureQLPostgreSqlSchemaDataSet : IStoredSchemaDataSet
 
     public IStoredTableDataSet this[ITable key] => _tables[key];
 
+    // Two datasets of one origin are one dataset: their tables are the
+    // origin's, each built for itself.
+    public bool Equals(PureQLPostgreSqlSchemaDataSet? other)
+    {
+        return other is not null
+            && EqualityComparer<IStoredSchemaDataSet>.Default.Equals(
+                _origin,
+                other._origin
+            );
+    }
+
+    public override int GetHashCode()
+    {
+        return EqualityComparer<IStoredSchemaDataSet>.Default.GetHashCode(_origin);
+    }
+
     public bool ContainsKey(ITable key)
     {
         return _tables.ContainsKey(key);

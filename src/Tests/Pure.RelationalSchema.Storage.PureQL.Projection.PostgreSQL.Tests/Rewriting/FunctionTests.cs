@@ -119,15 +119,15 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLTime.StartOfYear(v.Instant),
-                "(object)new DateTime(v.Instant.Year, 1, 1)"
+                "(object)new DateTime(v.Instant.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.StartOfQuarter(v.Instant),
-                "(object)new DateTime(v.Instant.Year, (v.Instant.Month - ((v.Instant.Month - 1) % 3)), 1)"
+                "(object)new DateTime(v.Instant.Year, (v.Instant.Month - ((v.Instant.Month - 1) % 3)), 1, 0, 0, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.StartOfMonth(v.Instant),
-                "(object)new DateTime(v.Instant.Year, v.Instant.Month, 1)"
+                "(object)new DateTime(v.Instant.Year, v.Instant.Month, 1, 0, 0, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.StartOfWeek(v.Instant),
@@ -136,15 +136,15 @@ public sealed class FunctionTests
             { v => PureQLTime.StartOfDay(v.Instant), "(object)v.Instant.Date" },
             {
                 v => PureQLTime.StartOfHour(v.Instant),
-                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, 0, 0)"
+                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, 0, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.StartOfMinute(v.Instant),
-                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, v.Instant.Minute, 0)"
+                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, v.Instant.Minute, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.StartOfSecond(v.Instant),
-                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, v.Instant.Minute, v.Instant.Second)"
+                "(object)new DateTime(v.Instant.Year, v.Instant.Month, v.Instant.Day, v.Instant.Hour, v.Instant.Minute, v.Instant.Second, DateTimeKind.Utc)"
             },
         };
 

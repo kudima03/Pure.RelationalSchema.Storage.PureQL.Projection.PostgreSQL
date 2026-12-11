@@ -16,12 +16,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
-    private const string Eager =
-        "Bug: a window function that fails only in a partition whose rows do not "
-        + "evaluate it (if, coalesce, and, or are lazy) fails the statement in "
-        + "PostgreSQL, which computes it for every row: PostgresException 22012 "
-        + "(division by zero), expected the interpreter's rows";
-
     private readonly PostgreSqlDatabase _database = database;
 
     // The label, but "～z" (U+FF5E) in the first reading and "😀a"
@@ -51,6 +45,8 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
         );
 
     private static string ByIdDescending => "{\"orderBy\": [" + Desc(Field("id")) + "]}";
+
+    private static string Partitioned => "{\"partitionBy\": [" + Field("grp") + "]}";
 
     private static string ByGroup =>
         "{\"partitionBy\": ["
@@ -109,9 +105,10 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
     // Laziness: if evaluates only the branch it takes. The window divides by
     // n, which is 0 in the partition of the null group only, and the rows of
     // that partition do not evaluate it. PostgreSQL computes a window
-    // function for every row of the query, whatever reads it, so the
-    // statement divides by zero.
-    [Fact(Skip = Eager)]
+    // function for every row of the query, whatever reads it, and would
+    // divide by zero: a window read lazily that aggregates what may fail
+    // stays in memory.
+    [Fact]
     public void WindowThatFailsOnlyWhereItIsNotEvaluatedIsNoError()
     {
         string window =
@@ -123,21 +120,24 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
             + Field("grp")
             + "]}}";
 
-        _ = Same(
-            Valued(
-                If(
-                    "integer",
-                    Compare("notEqual", Field("grp"), Null("string")),
-                    window,
-                    Literal("integer", "0")
+        Assert.Equal(
+            QueryExecution.InMemory,
+            Same(
+                Valued(
+                    If(
+                        "integer",
+                        Compare("notEqual", Field("grp"), Null("string")),
+                        window,
+                        Literal("integer", "0")
+                    )
                 )
-            )
+            ).Execution
         );
     }
 
     // The same under coalesce, and and or: the window is the operand that is
     // not reached for the rows of the partition it fails in.
-    [Fact(Skip = Eager)]
+    [Fact]
     public void WindowThatFailsOnlyBehindAnEarlierOperandIsNoError()
     {
         string window =
@@ -157,7 +157,98 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
             + Compare("greaterThan", window, Literal("integer", "0"))
             + "]}";
 
-        _ = Same(Valued(guarded));
+        Assert.Equal(QueryExecution.InMemory, Same(Valued(guarded)).Execution);
+    }
+
+    // An aggregate of values that are only read cannot fail, so the window
+    // is PostgreSQL's also where it is read lazily; previous too.
+    [Theory]
+    [InlineData("sum")]
+    [InlineData("max")]
+    [InlineData("count")]
+    [InlineData("previous")]
+    public void WindowReadLazilyThatCannotFailIsTranslated(string function)
+    {
+        bool previous = function == "previous";
+        string window =
+            "{\"operator\": \""
+            + function
+            + "\", \"type\": "
+            + Type("integer", previous)
+            + (
+                previous ? ", \"operand\": " + Field("n")
+                : function == "count" ? ""
+                : ", \"selector\": " + Field("id")
+            )
+            + ", \"over\": "
+            + (previous ? ByGroup : Partitioned)
+            + "}";
+
+        Assert.Equal(
+            QueryExecution.Translated,
+            Same(
+                Valued(
+                    If(
+                        "integer",
+                        Compare("notEqual", Field("grp"), Null("string")),
+                        window,
+                        Literal("integer", "0"),
+                        previous
+                    )
+                )
+            ).Execution
+        );
+    }
+
+    // previous of what may fail, read lazily, stays in memory as an
+    // aggregate does.
+    [Fact]
+    public void PreviousOfWhatMayFailReadLazilyRunsInMemory()
+    {
+        string window =
+            "{\"operator\": \"previous\", \"type\": "
+            + Type("integer", true)
+            + ", \"operand\": "
+            + Divided()
+            + ", \"over\": "
+            + ByGroup
+            + "}";
+
+        Assert.Equal(
+            QueryExecution.InMemory,
+            Same(
+                Valued(
+                    If(
+                        "integer",
+                        Compare("notEqual", Field("grp"), Null("string")),
+                        window,
+                        Literal("integer", "0"),
+                        true
+                    )
+                )
+            ).Execution
+        );
+    }
+
+    // What may fail aggregated by a window every row evaluates is
+    // PostgreSQL's: it fails for the rows it fails for in memory.
+    [Fact]
+    public void WindowThatMayFailReadByEveryRowIsTranslated()
+    {
+        string window =
+            "{\"operator\": \"sum\", \"type\": "
+            + Type("integer")
+            + ", \"selector\": {\"operator\": \"integerDivide\", \"type\": "
+            + Type("integer")
+            + ", \"left\": "
+            + Literal("integer", "100")
+            + ", \"right\": "
+            + Field("id")
+            + "}, \"over\": "
+            + Partitioned
+            + "}";
+
+        Assert.Equal(QueryExecution.Translated, Same(Valued(window)).Execution);
     }
 
     // Under if with a window that fails nowhere, the query is translated.

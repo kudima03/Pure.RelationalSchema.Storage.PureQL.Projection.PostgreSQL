@@ -159,7 +159,7 @@ public sealed class FramesTests
                 Number,
                 "0",
                 Number,
-                "RANGE BETWEEN 9223372036854775807 PRECEDING AND CURRENT ROW"
+                "RANGE BETWEEN 79228162514264337593543950335 PRECEDING AND CURRENT ROW"
             },
             {
                 false,
@@ -168,7 +168,7 @@ public sealed class FramesTests
                 Number,
                 null,
                 Number,
-                "RANGE BETWEEN 1 PRECEDING AND 9223372036854775807 FOLLOWING"
+                "RANGE BETWEEN 1 PRECEDING AND 79228162514264337593543950335 FOLLOWING"
             },
             {
                 false,

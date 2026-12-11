@@ -16,6 +16,17 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // PostgreSQL would compute otherwise than the specification leaves the
 // selector as it is (null): those two over another frame, Average, and any
 // other read of the window.
+//
+// The specification evaluates lazily: if only the branch it takes, coalesce,
+// and and or up to the operand that decides them. The interpreter writes
+// that into the selector (window => (window.Row, condition ? aggregate :
+// null)), and so does the SQL, as CASE; but PostgreSQL computes a window
+// function for every row of the query before any CASE reads it, with the
+// expressions it aggregates. So where the selector reads the frame in a part
+// that not every row evaluates, what PostgreSQL computes per row of the frame
+// (a selector, a predicate, the operand of previous or next) must be unable
+// to fail (Fallible); otherwise the window stays as it is, and a row that
+// does not evaluate a division by zero does not fail the query.
 internal sealed class WindowFunctions : ExpressionVisitor
 {
     private readonly ParameterExpression _origin;
@@ -27,6 +38,9 @@ internal sealed class WindowFunctions : ExpressionVisitor
     private readonly bool _partition;
 
     private bool _kept;
+
+    // Whether the part being visited is one not every row evaluates.
+    private bool _lazy;
 
     private WindowFunctions(
         ParameterExpression origin,
@@ -136,12 +150,13 @@ internal sealed class WindowFunctions : ExpressionVisitor
             || has.Object != _origin
         )
         {
-            return base.VisitConditional(node);
+            return node.Update(Visit(node.Test), Later(node.IfTrue), Later(node.IfFalse));
         }
 
         if (
             !Closed.TryValue(has.Arguments[0], out long shift)
             || shift is 0 or < -int.MaxValue or > int.MaxValue
+            || (_lazy && (Fallible.Is(node.IfTrue) || Fallible.Is(node.IfFalse)))
         )
         {
             return Kept(node);
@@ -165,6 +180,37 @@ internal sealed class WindowFunctions : ExpressionVisitor
                 Expression.Constant((int)Math.Abs(shift)),
                 fallback
             );
+    }
+
+    protected override Expression VisitBinary(BinaryExpression node)
+    {
+        return
+            node.NodeType
+                is ExpressionType.AndAlso
+                    or ExpressionType.OrElse
+                    or ExpressionType.Coalesce
+            ? node.Update(
+                Visit(node.Left),
+                VisitAndConvert(node.Conversion, nameof(VisitBinary)),
+                Later(node.Right)
+            )
+            : base.VisitBinary(node);
+    }
+
+    // What an aggregate of the frame computes for each of its rows.
+    protected override Expression VisitLambda<T>(Expression<T> node)
+    {
+        return _lazy && Fallible.Is(node.Body) ? Kept(node) : base.VisitLambda(node);
+    }
+
+    // A part of the selector that not every row evaluates.
+    private Expression Later(Expression node)
+    {
+        bool outer = _lazy;
+        _lazy = true;
+        Expression visited = Visit(node);
+        _lazy = outer;
+        return visited;
     }
 
     private static ConstantExpression One { get; } = Expression.Constant(1L);
@@ -258,6 +304,85 @@ internal sealed class WindowFunctions : ExpressionVisitor
         return name == nameof(PostgreSqlWindows.Ntile)
             ? method.MakeGenericMethod(_row.Type)
             : method;
+    }
+
+    // Whether an expression may fail for some row: it holds anything but
+    // reads of a row's values (also of another row of the window),
+    // constants, comparisons, conditions, tuples, conversions that keep
+    // every value and LINQ's own operators. Arithmetic
+    // overflows and divides by zero, and a function may refuse its argument.
+    private sealed class Fallible : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool Is(Expression expression)
+        {
+            Fallible fallible = new();
+            _ = fallible.Visit(expression);
+            return fallible._found;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            _found |= node is not null && !IsSafe(node);
+            return _found ? node : base.Visit(node);
+        }
+
+        private static bool IsSafe(Expression node)
+        {
+            return node switch
+            {
+                UnaryExpression { NodeType: ExpressionType.Convert } conversion =>
+                    conversion.Method is null && Keeps(conversion),
+                MethodCallExpression call => call.Method.DeclaringType
+                    == typeof(Enumerable)
+                    || call.Object?.Type.Name == typeof(PureQLWindow<>).Name
+                    || call.Method.Name
+                        is nameof(IComparer<>.Compare)
+                            or nameof(string.CompareOrdinal)
+                            or nameof(Equals),
+                NewExpression created => created.Type.FullName?.StartsWith(
+                    "System.ValueTuple",
+                    StringComparison.Ordinal
+                ) == true,
+                _ => node.NodeType
+                    is ExpressionType.Parameter
+                        or ExpressionType.Constant
+                        or ExpressionType.Default
+                        or ExpressionType.MemberAccess
+                        or ExpressionType.Lambda
+                        or ExpressionType.Quote
+                        or ExpressionType.Equal
+                        or ExpressionType.NotEqual
+                        or ExpressionType.LessThan
+                        or ExpressionType.LessThanOrEqual
+                        or ExpressionType.GreaterThan
+                        or ExpressionType.GreaterThanOrEqual
+                        or ExpressionType.AndAlso
+                        or ExpressionType.OrElse
+                        or ExpressionType.Not
+                        or ExpressionType.Conditional
+                        or ExpressionType.Coalesce
+                        or ExpressionType.NewArrayInit,
+            };
+        }
+
+        // A conversion every value of the operand's type has a result of: to
+        // the type itself, nullable or not, to a type it is, and of an
+        // integer to a wider number.
+        private static bool Keeps(UnaryExpression conversion)
+        {
+            Type from =
+                Nullable.GetUnderlyingType(conversion.Operand.Type)
+                ?? conversion.Operand.Type;
+            Type to = Nullable.GetUnderlyingType(conversion.Type) ?? conversion.Type;
+
+            return to.IsAssignableFrom(from)
+                || (from == typeof(int) && to == typeof(long))
+                || (
+                    (from == typeof(int) || from == typeof(long)) && to == typeof(decimal)
+                );
+        }
     }
 
     // The operand of previous or next, read in the row the shift reaches

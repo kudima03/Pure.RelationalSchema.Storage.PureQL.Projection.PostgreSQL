@@ -17,7 +17,7 @@ IStoredSchemaDataSet stored = new PostgreSqlStoredSchemaDataSet(schema, connecti
 PureQLProjection projection = new([new PureQLPostgreSqlSchemaDataSet(stored)], query);
 ```
 
-`PureQLPostgreSqlSchemaDataSet` is its origin in every respect but one: each of its tables has a provider that rewrites the tree it is given and hands it to the origin's provider. Its schema, tables, rows and asynchronous rows are the origin's, LINQ composed over a table runs on the origin's provider (also where a lambda captures the table), and a table whose provider runs a tree in .NET, one held in memory (LINQ to Objects) or read from a `PureQLProjection`, is the origin's table itself. A query the origin's provider refuses still runs in memory, from the interpreter's own tree, so the result is the same with or without this package; only more of it runs in PostgreSQL. It composes with the interpreter's `PureQLFilteredSchemaDataSet` in either order: the condition of a filtered table is rewritten with the rest of the tree, and where the dataset is the outer one, a filtered table is read from PostgreSQL under its condition (see *Known gaps* for a condition PostgreSQL cannot compute).
+`PureQLPostgreSqlSchemaDataSet` is its origin in every respect but one: each of its tables has a provider that rewrites the tree it is given and hands it to the origin's provider. Its schema, tables, rows and asynchronous rows are the origin's, LINQ composed over a table runs on the origin's provider (also where a lambda reads the table: a captured local, a member of a captured object, a static, an indexer or a method that returns it), and a table whose provider runs a tree in .NET, one held in memory (LINQ to Objects) or read from a `PureQLProjection`, is the origin's table itself. A query the origin's provider refuses still runs in memory, from the interpreter's own tree, so the result is the same with or without this package; only more of it runs in PostgreSQL. Two datasets of one origin are equal. It composes with the interpreter's `PureQLFilteredSchemaDataSet` in either order: the condition of a filtered table is rewritten with the rest of the tree, and where the dataset is the outer one, a filtered table is read from PostgreSQL under its condition (see *Known gaps* for a condition PostgreSQL cannot compute).
 
 ## What runs in PostgreSQL
 
@@ -31,14 +31,14 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `previous`, `next` (offset, default) | `LAG`, `LEAD`, the default read in the current row for a missing row only |
 | `count`, `sum`, `min`, `max`, `any`, `all` over a window | window aggregates, a predicate as `FILTER` |
 | Frames of rows | `ROWS BETWEEN n PRECEDING AND m FOLLOWING`; the whole partition is `UNBOUNDED` on both sides |
-| Ranges of numbers, days, seconds, months | `RANGE BETWEEN` an offset or an interval; `"all"` over a key that may be null is a distance past every value, as `UNBOUNDED` would reach the null keys |
+| Ranges of numbers, days, seconds, months | `RANGE BETWEEN` an offset or an interval; `"all"` over a key that may be null is a distance no two values are apart by (the largest decimal, also over integers, which are up to 2^64 − 1 apart), as `UNBOUNDED` would reach the null keys |
 | Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
 | The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `modulo`, `integerDivide` | numeric `%`, exact, and an exact division of a multiple |
 | `round`, `truncate` with literal or parameter `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder |
-| `quarter`, `dayOfWeek`, `microsecond`, `startOfYear` ... `startOfSecond` without a zone | built from `EXTRACT`ed parts with `MAKE_DATE`, `MAKE_TIME`, `MAKE_TIMESTAMP` |
+| `quarter`, `dayOfWeek`, `microsecond`, `startOfYear` ... `startOfSecond` without a zone | built from `EXTRACT`ed parts with `MAKE_DATE`, `MAKE_TIME`, `MAKE_TIMESTAMP`, a datetime of the kind `Utc`, as every datetime of a tree is |
 
 A function whose operands read no row (literals and parameters) is not rewritten: the translator computes such a part of a tree in .NET before it writes the statement, where a BCL shape has .NET's meaning (`string.Length` counts UTF-16 units, `IndexOf` and `ToString` follow the culture), so it is left the interpreter's own function, which the translator then calls. The remainder of two such integers is the interpreter's `Modulo` for the same reason (`long.MinValue % -1` overflows in .NET).
 
@@ -47,11 +47,12 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - `average` over a window (`AVG` of numeric keeps about 20 significant digits, not the specification's 28), the statistical aggregates, `first`, `last` and `concatAll` over a window;
 - a range PostgreSQL cannot write: days and months on its two sides, `"all"` towards smaller keys over a date or a datetime that may be null, or a distance it cannot subtract from every date (PostgreSQL's timestamps end in 4714 BC);
 - a window whose derived columns would share their first 63 characters (PostgreSQL's identifier limit), as many nested windows reach;
+- a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated;
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
 - `asString` of a `decimal`, `boolean`, `date`, `time` or `datetime`, and every reading of text (`as...`, `tryAs...`), whose casts accept spellings the specification rejects;
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
 - `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
-- a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row (hand-written LINQ only).
+- a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
 Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.0 refuses 187 on its own and 147 through this dataset.
 

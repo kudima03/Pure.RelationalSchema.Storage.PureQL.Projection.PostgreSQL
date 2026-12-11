@@ -44,7 +44,7 @@ public sealed class TemporalEdgeTests
             {
                 v => PureQLTime.StartOfHour(PureQLTime.StartOfDay(v.Instant)),
                 "(object)new DateTime(v.Instant.Date.Year, v.Instant.Date.Month,"
-                    + " v.Instant.Date.Day, v.Instant.Date.Hour, 0, 0)"
+                    + " v.Instant.Date.Day, v.Instant.Date.Hour, 0, 0, DateTimeKind.Utc)"
             },
             {
                 v => PureQLTime.Microsecond(PureQLTime.StartOfSecond(v.Time)),

@@ -29,8 +29,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // significant digits, not the specification's rounding to 28), and every
 // aggregate of PureQLAggregates (statistics, temporal means), which the
 // translator does not know; when its frame cannot be written for PostgreSQL
-// (Frames); and when the columns of the rows it passes on would share their
-// first 63 characters (ColumnNames). The translator refuses what it cannot
+// (Frames); when the columns of the rows it passes on would share their
+// first 63 characters (ColumnNames); and when a part of its value that not
+// every row evaluates (a branch of if, a later operand of coalesce, and or
+// or) aggregates what may fail (WindowFunctions). The translator refuses what it cannot
 // translate (first, last and concatAll, which sort the frame, the min and max
 // of strings and uuids), which then runs in memory too.
 internal static class Windows
@@ -50,11 +52,20 @@ internal static class Windows
             return null;
         }
 
+        // A lambda that is not written in place (a constant, a captured
+        // variable) is not a part of the tree: the window stays as it is.
+        if (
+            Lambda(call.Arguments[1]) is not LambdaExpression partitionBy
+            || Lambda(call.Arguments[2]) is not LambdaExpression orderBy
+            || Lambda(call.Arguments[5]) is not LambdaExpression selector
+            || !Keyed(orderBy, out Type? key)
+        )
+        {
+            return null;
+        }
+
         Type element = call.Method.GetGenericArguments()[0];
         Type result = call.Method.GetGenericArguments()[3];
-        LambdaExpression partitionBy = Lambda(call.Arguments[1]);
-        LambdaExpression orderBy = Lambda(call.Arguments[2]);
-        LambdaExpression selector = Lambda(call.Arguments[5]);
         bool ordered = orderBy.Body != orderBy.Parameters[0];
         Type sorted = typeof(IOrderedEnumerable<>).MakeGenericType(element);
         ParameterExpression row = Expression.Parameter(element, "row");
@@ -74,9 +85,7 @@ internal static class Windows
         return
             !ColumnNames.AreDistinct(result)
             || (ordered && !sorted.IsAssignableFrom(orderBy.Body.Type))
-            || !Frames
-                .Of(pureQLFrame, ordered, Key(orderBy))
-                .Written(out PostgreSqlFrame? frame)
+            || !Frames.Of(pureQLFrame, ordered, key).Written(out PostgreSqlFrame? frame)
             || WindowFunctions.Rewritten(selector, row, window, partition)
                 is not Expression body
             ? null
@@ -91,25 +100,36 @@ internal static class Windows
                 );
     }
 
-    // The type of the first sort key, the one key of a range.
-    private static Type? Key(LambdaExpression orderBy)
+    // The type of the first sort key, the one key of a range; false when a
+    // sort key is no lambda of the tree (a captured delegate).
+    private static bool Keyed(LambdaExpression orderBy, out Type? key)
     {
-        Type? key = null;
+        key = null;
         Expression body = orderBy.Body;
 
         while (body is MethodCallExpression { Arguments.Count: >= 2 } sort)
         {
-            key = Lambda(sort.Arguments[1]).ReturnType;
+            if (Lambda(sort.Arguments[1]) is not LambdaExpression selector)
+            {
+                return false;
+            }
+
+            key = selector.ReturnType;
             body = sort.Arguments[0];
         }
 
-        return key;
+        return true;
     }
 
-    private static LambdaExpression Lambda(Expression argument)
+    // The lambda an argument is, itself or quoted, or none.
+    private static LambdaExpression? Lambda(Expression argument)
     {
-        return argument as LambdaExpression
-            ?? (LambdaExpression)((UnaryExpression)argument).Operand;
+        return argument switch
+        {
+            LambdaExpression lambda => lambda,
+            UnaryExpression { Operand: LambdaExpression quoted } => quoted,
+            _ => null,
+        };
     }
 
     // The partition keys, a tuple of the row's values, as an object; none (the

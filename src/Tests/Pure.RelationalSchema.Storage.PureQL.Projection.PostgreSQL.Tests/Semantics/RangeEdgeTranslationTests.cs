@@ -76,16 +76,10 @@ public sealed class RangeEdgeTranslationTests(PostgreSqlDatabase database)
 
     // "All" is every row on that side whose key is not null, however far its
     // key is: the least integer is 2^63 + 5 below 5, further than the largest
-    // integer distance. Frames.Numbers writes "all" over an integer key that
-    // may be null as the distance 9223372036854775807, which PostgreSQL adds
-    // to a bigint key: the rows further away are left out (issue #13). The
-    // translator orders a bigint key as a numeric for a distance past a
-    // bigint, so the distance is to be one no two integers are apart by.
-    [Theory(
-        Skip = "Bug (#13): \"all\" over an integer key is the distance "
-            + "9223372036854775807, which leaves out the rows further away: count 6 "
-            + "for the greatest integer, expected 9"
-    )]
+    // integer distance. Frames.Numbers writes "all" over a key that may be
+    // null as the largest decimal, a distance no two integers are apart by,
+    // for which the translator orders a bigint key as a numeric (issue #13).
+    [Theory]
     [InlineData("preceding", false)]
     [InlineData("following", true)]
     [InlineData("following", false)]
@@ -152,13 +146,9 @@ public sealed class RangeEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // A value of a tree is nullable whatever the query declares, so a key
-    // that is never null (coalesce) is written as one that may be: the same
-    // distance, and the same rows left out (issue #13).
-    [Theory(
-        Skip = "Bug (#13): \"all\" over an integer key that is never null is the "
-            + "distance 9223372036854775807 too: count 3 for the least integer "
-            + "descending, expected 10"
-    )]
+    // that is never null (coalesce) is written as one that may be, with the
+    // same distance (issue #13).
+    [Theory]
     [InlineData("preceding", false)]
     [InlineData("following", false)]
     [InlineData("preceding", true)]
