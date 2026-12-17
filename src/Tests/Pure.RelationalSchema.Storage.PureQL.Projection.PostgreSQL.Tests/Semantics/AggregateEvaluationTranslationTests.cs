@@ -20,10 +20,7 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
 
     // The group of n = 0 (and that of a null n) takes the branch that reads no
     // sum; every other group divides by its own n.
-    [Fact(
-        Skip = "PostgreSQL computes every aggregate of a group, also one in a "
-            + "branch of if the group does not take. Issue #20"
-    )]
+    [Fact]
     public void SumInABranchNotTakenIsNotComputed()
     {
         _ = Translation.Translated(
@@ -65,20 +62,14 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
 
     // In the group of the ids from 6, the last by id descending is id 6, whose
     // product is a 64-bit integer; those of ids 7 to 10 are not.
-    [Fact(
-        Skip = "PostgreSQL evaluates the selector of first and last for every row of the "
-            + "group, not only the row taken. Issue #20"
-    )]
+    [Fact]
     public void LastEvaluatesItsSelectorOnlyForTheRowItTakes()
     {
         _ = Translation.Translated(_database, Taken("last", SixthOfTheLargest));
     }
 
     // In the group of the ids from 6, the first by id ascending is id 6.
-    [Fact(
-        Skip = "PostgreSQL evaluates the selector of first and last for every row of the "
-            + "group, not only the row taken. Issue #20"
-    )]
+    [Fact]
     public void FirstEvaluatesItsSelectorOnlyForTheRowItTakes()
     {
         _ = Translation.Translated(_database, Taken("first", SixthOfTheLargest));
@@ -96,6 +87,190 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
     public void LastWhoseTakenRowFailsFails()
     {
         Translation.Fails(_database, Taken("last", "1537228672809129302"));
+    }
+
+    // The group of n = 0 has one row and takes the branch that reads no sum;
+    // the condition reads an aggregate, which no row of the group can be
+    // filtered by, so the query runs in memory.
+    [Fact]
+    public void SumUnderAConditionOnAnAggregateRunsInMemory()
+    {
+        _ = Translation.Refused(
+            _database,
+            Grouped(
+                Op(
+                    "if",
+                    "integer",
+                    ("condition", Compare("greaterThan", Count, Literal("integer", "1"))),
+                    ("then", Sum(Divided)),
+                    ("else", Literal("integer", "0"))
+                )
+            )
+        );
+    }
+
+    // and reads the sum only in the groups whose n is not 0.
+    [Fact]
+    public void SumAfterAndIsNotComputedWhereTheKeyDecides()
+    {
+        _ = Translation.Translated(
+            _database,
+            Grouped(
+                Op(
+                    "and",
+                    "boolean",
+                    (
+                        "conditions",
+                        "["
+                            + Compare("notEqual", KeyOrZero, Literal("integer", "0"))
+                            + ", "
+                            + Compare(
+                                "greaterThan",
+                                Sum(Divided),
+                                Literal("integer", "0")
+                            )
+                            + "]"
+                    )
+                )
+            )
+        );
+    }
+
+    // or reads the sum only in the groups whose n is not 0.
+    [Fact]
+    public void SumAfterOrIsNotComputedWhereTheKeyDecides()
+    {
+        _ = Translation.Translated(
+            _database,
+            Grouped(
+                Op(
+                    "or",
+                    "boolean",
+                    (
+                        "conditions",
+                        "["
+                            + Compare("equal", KeyOrZero, Literal("integer", "0"))
+                            + ", "
+                            + Compare(
+                                "greaterThan",
+                                Sum(Divided),
+                                Literal("integer", "0")
+                            )
+                            + "]"
+                    )
+                )
+            )
+        );
+    }
+
+    // A sum over all rows in a branch no row takes: PostgreSQL computes it once
+    // for the statement, so the query runs in memory.
+    [Fact]
+    public void SumOverAllRowsInABranchNotTakenRunsInMemory()
+    {
+        _ = Translation.Refused(
+            _database,
+            Valued(
+                Op(
+                    "if",
+                    "integer",
+                    (
+                        "condition",
+                        Compare("lessThan", Field("id"), Literal("integer", "0"))
+                    ),
+                    ("then", Sum(Divided)),
+                    ("else", Literal("integer", "0"))
+                )
+            )
+        );
+    }
+
+    // A total query reads the sum only where no reading has n = 0: it has one,
+    // and the query runs in memory.
+    [Fact]
+    public void SumInABranchOfATotalQueryRunsInMemory()
+    {
+        string zeros =
+            $$"""{"operator": "count", "type": {{Type(
+            "integer"
+        )}}, "predicate": {{Compare("equal", Field("id"), Literal("integer", "6"))}}}""";
+
+        _ = Translation.Refused(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "t.readings"},
+                  "aggregate": [{"alias": "value", "expression": {{Op(
+                    "if",
+                    "integer",
+                    ("condition", Compare("greaterThan", zeros, Literal("integer", "0"))),
+                    ("then", Literal("integer", "0")),
+                    ("else", Sum(Divided))
+                )}}}]
+                }
+                """
+            )
+        );
+    }
+
+    // first over all rows, in every row: id 1 is taken, whose product is a
+    // 64-bit integer, and the product of id 7 is not.
+    [Fact]
+    public void FirstOverAllRowsEvaluatesItsSelectorOnlyForTheRowItTakes()
+    {
+        string order = "[{\"expression\": " + Field("id") + "}]";
+
+        _ = Translation.Translated(
+            _database,
+            Valued(
+                $$"""
+                {"operator": "first", "type": {{Type("integer")}},
+                  "selector": {{Product(SixthOfTheLargest)}}, "orderBy": {{order}}}
+                """
+            )
+        );
+    }
+
+    // first of a total query over the rows a predicate keeps, which may be
+    // none: id 1 is taken, and the products of ids 7 and 8 are not 64-bit
+    // integers.
+    [Fact]
+    public void FirstInATotalQueryEvaluatesItsSelectorOnlyForTheRowItTakes()
+    {
+        string predicate = Compare("lessThan", Field("id"), Literal("integer", "9"));
+
+        _ = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "t.readings"},
+                  "aggregate": [{"alias": "value", "expression": {"operator": "first",
+                    "type": {{Type("integer", true)}}, "selector": {{Product(
+                    SixthOfTheLargest
+                )}},
+                    "orderBy": [{"expression": {{Field("id")}}}],
+                    "predicate": {{predicate}} } }]
+                }
+                """
+            )
+        );
+    }
+
+    // last of the rows of a group a predicate keeps, which may be none: in the
+    // group of the ids from 6, id 6 is taken among 6, 8, 9 and 10.
+    [Fact]
+    public void LastOfFilteredRowsEvaluatesItsSelectorOnlyForTheRowItTakes()
+    {
+        _ = Translation.Translated(
+            _database,
+            Taken(
+                "last",
+                SixthOfTheLargest,
+                Compare("notEqual", Field("id"), Literal("integer", "7"))
+            )
+        );
     }
 
     // Grouped by n: n, and 0 where n is 0 or null, otherwise the sum of the
@@ -136,18 +311,18 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
     }
 
     // Grouped by whether the id is below 6: first in the order of id, or last
-    // in its reverse order, of factor · id.
-    private static PureQLQuery Taken(string function, string factor)
+    // in its reverse order, of factor · id, over the rows the predicate keeps.
+    private static PureQLQuery Taken(
+        string function,
+        string factor,
+        string? predicate = null
+    )
     {
         string order =
             function == "first"
                 ? "{\"expression\": " + Field("id") + "}"
                 : "{\"expression\": " + Field("id") + ", \"direction\": \"desc\"}";
-        string product = Op(
-            "multiply",
-            "integer",
-            ("values", "[" + Literal("integer", factor) + ", " + Field("id") + "]")
-        );
+        string filter = predicate is null ? "" : ", \"predicate\": " + predicate;
 
         return Query(
             $$"""
@@ -161,10 +336,67 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
               "select": [
                 {"alias": "g", "expression": {"key": "g", "type": {{Type("boolean")}} } },
                 {"alias": "value", "expression": {"operator": "{{function}}",
-                  "type": {{Type("integer")}}, "selector": {{product}},
-                  "orderBy": [{{order}}]} }
+                  "type": {{Type("integer", predicate is not null)}},
+                  "selector": {{Product(factor)}}, "orderBy": [{{order}}]{{filter}}} }
               ],
               "orderBy": [{"column": "g"}]
+            }
+            """
+        );
+    }
+
+    private static string Key => $$"""{"key": "k", "type": {{Type("integer", true)}} }""";
+
+    private static string KeyOrZero =>
+        Op(
+            "coalesce",
+            "integer",
+            ("values", "[" + Key + ", " + Literal("integer", "0") + "]")
+        );
+
+    private static string Count =>
+        $$"""{"operator": "count", "type": {{Type("integer")}}}""";
+
+    // 10 divided by n, 0 where n is null; n = 0 fails.
+    private static string Divided =>
+        Coalesce(
+            Op(
+                "integerDivide",
+                "integer",
+                ("left", Literal("integer", "10")),
+                ("right", Field("n"))
+            )
+        );
+
+    private static string Sum(string selector)
+    {
+        return $$"""{"operator": "sum", "type": {{Type(
+            "integer"
+        )}}, "selector": {{selector}}}""";
+    }
+
+    private static string Product(string factor)
+    {
+        return Op(
+            "multiply",
+            "integer",
+            ("values", "[" + Literal("integer", factor) + ", " + Field("id") + "]")
+        );
+    }
+
+    // Grouped by n: n and the value.
+    private static PureQLQuery Grouped(string value)
+    {
+        return Query(
+            $$"""
+            {
+              "from": {"entity": "t.readings"},
+              "groupBy": [{"alias": "k", "expression": {{Field("n")}}}],
+              "select": [
+                {"alias": "n", "expression": {{Key}}},
+                {"alias": "value", "expression": {{value}}}
+              ],
+              "orderBy": [{"column": "n"}]
             }
             """
         );
@@ -180,6 +412,8 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
         );
     }
 
+    // An operator, nullable where an operand is, but for those whose operands
+    // here make them non-null.
     private static string Op(
         string name,
         string type,
@@ -193,7 +427,7 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
         return "{\"operator\": \""
             + name
             + "\", \"type\": "
-            + Type(type, nullable && name != "coalesce")
+            + Type(type, nullable && name is not ("coalesce" or "if" or "and" or "or"))
             + string.Concat(
                 operands.Select(operand => $", \"{operand.Name}\": {operand.Value}")
             )

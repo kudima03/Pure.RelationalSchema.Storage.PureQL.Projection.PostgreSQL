@@ -30,6 +30,8 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `percentRank`, `cumulativeDistribution` | `RANK`, `CUME_DIST` and `COUNT` of the partition, divided in exact integer arithmetic and rounded once to 28 places |
 | `previous`, `next` (offset, default) | `LAG`, `LEAD`, the default read in the current row for a missing row only |
 | `count`, `sum`, `min`, `max`, `any`, `all` over a window | window aggregates, a predicate as `FILTER` |
+| An aggregate of a group read under a condition on the group's key (a branch of `if`, an operand of `coalesce`, `and` or `or` after the first) whose selector or predicate may fail | the aggregate over the rows of the groups that read it: the condition as its `FILTER`, so that PostgreSQL, which computes every aggregate of every group, computes it for no other row |
+| `first`, `last` of a selector that may fail (arithmetic, a function) | the selector computed once, from `first` and `last` of each value it reads, as PostgreSQL computes the selector of the aggregate for every row it sorts |
 | Frames of rows | `ROWS BETWEEN n PRECEDING AND m FOLLOWING`; the whole partition is `UNBOUNDED` on both sides |
 | Ranges of numbers, days, seconds, months | `RANGE BETWEEN` an offset or an interval; `"all"` over a key that may be null is a distance no two values are apart by (the largest decimal, also over integers, which are up to 2^64 − 1 apart), as `UNBOUNDED` would reach the null keys |
 | Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
@@ -48,18 +50,20 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a range PostgreSQL cannot write: days and months on its two sides, `"all"` towards smaller keys over a date or a datetime that may be null, or a distance it cannot subtract from every date (PostgreSQL's timestamps end in 4714 BC);
 - a window whose derived columns would share their first 63 characters (PostgreSQL's identifier limit), as many nested windows reach;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated;
+- likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
 - `asString` of a `decimal`, `boolean`, `date`, `time` or `datetime`, and every reading of text (`as...`, `tryAs...`), whose casts accept spellings the specification rejects;
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
 - `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.0 refuses 187 on its own and 147 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.0 refuses 187 on its own and 148 through this dataset.
 
-## Known gaps outside this package
+## Known gaps
 
 - The translator renders the interpreter's decimal division as PostgreSQL's numeric division rounded to the places of a `System.Decimal`, which is the specification's quotient. Arithmetic over several quotients (a long list of operands, a quotient among the terms of a sum) can still differ from the in-memory result in its last digit, with or without this package: 3 of the 386 samples do.
 - The interpreter rounds the bound of a decimal range to 28 digits, where the specification compares the exact bound, as PostgreSQL does: `1.5` is in the window of `2.25` with `preceding` `0.7499999999999999999999999999` in memory and outside it translated ([interpreter #293](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection/issues/293)).
+- PostgreSQL computes the aggregates of a grouped query's columns and order for every group, also for those `having` removes, where the specification evaluates them only for the groups it keeps: `having: greaterThan(count(), 1)` with a column `sum(integerDivide(10, n))` fails with a division by zero in a group of one row whose `n` is 0, and returns the other groups in memory. Keeping such a query in memory would keep there most grouped queries with `having` and arithmetic in an aggregate.
 - `new PureQLPostgreSqlSchemaDataSet(new PureQLFilteredSchemaDataSet(...))`: a query that runs in memory reads a filtered table from PostgreSQL under its condition, so a condition PostgreSQL cannot compute even rewritten (`upper(label) = 'APPLE'`) fails that query with `NotSupportedException`, as enumerating the filtered table itself does. The interpreter filters the stored rows in memory for its own filtered table only, which it does in the other order: `new PureQLFilteredSchemaDataSet(new PureQLPostgreSqlSchemaDataSet(...), ...)`.
 
 ## Dependencies
