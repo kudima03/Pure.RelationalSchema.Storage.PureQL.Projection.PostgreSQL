@@ -188,6 +188,94 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
         Assert.Equal(11, rows.Count);
     }
 
+    // 4 · 1 / 3 is 1.333333333333333333333333333, 28 digits: every row is
+    // kept. The translator rounds a quotient to the places of a System.Decimal,
+    // 1.3333333333333333333333333333.
+    [Fact(Skip = SkipQuotient)]
+    public void QuotientRoundedTo28DigitsIsEqualInAFilter()
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Filtered(
+                Compare(
+                    "equal",
+                    Arithmetic("divide", Row("4"), Dec("3")),
+                    Dec("1.333333333333333333333333333")
+                )
+            )
+        );
+
+        Assert.Equal(11, rows.Count);
+    }
+
+    // The sum over ids 1 to 5 of 10^-28 for id 1 and 1 otherwise is 4 + 10^-28,
+    // 29 digits, rounded once to 4: the group is kept.
+    [Fact(Skip = SkipTotals)]
+    public void SumRoundedTo28DigitsIsEqualInHaving()
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Having("sum", "6", Dec("4"))
+        );
+
+        _ = Assert.Single(rows.Skip(1));
+    }
+
+    // The average over ids 1 to 3 of 2 for id 1 and 1 otherwise is 4 / 3,
+    // rounded once to 28 digits: the group is kept.
+    [Fact(Skip = SkipTotals)]
+    public void AverageRoundedTo28DigitsIsEqualInHaving()
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Having("average", "4", Dec("1.333333333333333333333333333"))
+        );
+
+        _ = Assert.Single(rows.Skip(1));
+    }
+
+    private const string SkipQuotient =
+        "A decimal quotient is rounded to the places of a System.Decimal, 29 digits "
+        + "below 7.9 x 10^k, not to 28. Issue #19";
+
+    private const string SkipTotals =
+        "Decimal sums are PostgreSQL's unrounded numeric, and averages are rounded "
+        + "to the places of a System.Decimal, not to 28 digits. Issue #19";
+
+    // The groups of the ids below the bound and of the others whose aggregate
+    // equals the value: the aggregate of 10^-28 for id 1 and 1 otherwise for
+    // sum, of 2 for id 1 and 1 otherwise for average.
+    private static PureQLQuery Having(string aggregate, string bound, string value)
+    {
+        string first = aggregate == "sum" ? "0.0000000000000000000000000001" : "2";
+        string selector =
+            $$"""{"operator": "if", "type": {{Type(
+            "decimal"
+        )}}, "condition": {{Compare(
+            "equal",
+            Field("id"),
+            Literal("integer", "1")
+        )}}, "then": {{Dec(first)}}, "else": {{Dec("1")}}}""";
+        string below = Compare("lessThan", Field("id"), Literal("integer", bound));
+        string total =
+            $$"""{"operator": "{{aggregate}}", "type": {{Type(
+            "decimal"
+        )}}, "selector": {{selector}}}""";
+
+        return Query(
+            $$"""
+            {
+              "from": {"entity": "t.readings"},
+              "groupBy": [{"alias": "g", "expression": {{below}} }],
+              "having": {{Compare("equal", total, value)}},
+              "select": [{"alias": "g", "expression": {"key": "g", "type": {{Type(
+                "boolean"
+            )}} } }]
+            }
+            """
+        );
+    }
+
     // The ids of the readings the condition keeps, in the order of id.
     private static PureQLQuery Filtered(string condition)
     {
