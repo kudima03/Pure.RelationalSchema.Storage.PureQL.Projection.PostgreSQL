@@ -6,6 +6,12 @@ updates:
     - "src/Tests/<repo-name>.Tests"
   schedule:
     interval: daily
+  groups:
+    dotnet-tools:
+      patterns:
+        - "csharpier"
+        - "dotnet-stryker"
+      group-by: dependency-name
 - package-ecosystem: "github-actions"
   directory: "/"
   schedule:
