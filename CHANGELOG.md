@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An aggregate of a group read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) whose selector or predicate may fail is computed over the rows of the groups that read it (the condition on the group's key as its `FILTER`), and left in memory where the condition reads an aggregate or the aggregate is over all rows: PostgreSQL computes every aggregate of every group, and `if(equal(coalesce(n, 0), 0), 0, sum(coalesce(integerDivide(10, n), 0)))` failed with a division by zero in the group of `n = 0` ([#20](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/20)).
 - `first` and `last` of a selector that may fail compute it once, from `first` and `last` of each value it reads, where PostgreSQL computed it for every row of the group: `last(multiply(big, id), orderBy id)` failed with `bigint out of range` when only a row not taken overflowed (#20).
 
+### Changed
+
+- Takes `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.7.1.3 and `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.11.3 (tested through `Pure.RelationalSchema.Storage.PostgreSQL.Querying` 0.1.0-preview.0.13.4). Nested string operators no longer double the SQL with every level, a datetime column is compared as the column itself, so that an index serves it, and statements PostgreSQL rejected are fixed; see the changelogs of the three.
+
 ## [0.1.0-preview.0.2.1] - 2026-12-11
 
 ### Fixed
