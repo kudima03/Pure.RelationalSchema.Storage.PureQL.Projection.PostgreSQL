@@ -5,6 +5,13 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- An aggregate of a group read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) whose selector or predicate may fail is computed over the rows of the groups that read it (the condition on the group's key as its `FILTER`), and left in memory where the condition reads an aggregate or the aggregate is over all rows: PostgreSQL computes every aggregate of every group, and `if(equal(coalesce(n, 0), 0), 0, sum(coalesce(integerDivide(10, n), 0)))` failed with a division by zero in the group of `n = 0` ([#20](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/20)).
+- `first` and `last` of a selector that may fail compute it once, from `first` and `last` of each value it reads, where PostgreSQL computed it for every row of the group: `last(multiply(big, id), orderBy id)` failed with `bigint out of range` when only a row not taken overflowed (#20).
+
 ## [0.1.0-preview.0.2.1] - 2026-12-11
 
 ### Fixed

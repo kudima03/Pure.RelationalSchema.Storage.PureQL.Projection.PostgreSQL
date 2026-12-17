@@ -35,8 +35,8 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
 
     // The samples Pure.RelationalSchema.Storage.PostgreSQL.Querying refuses
     // once rewritten, so that they run in memory: they hold a function this
-    // package leaves as it is (see Functions and Windows) or a shape the
-    // translator does not know yet. A sample that leaves this list when the
+    // package leaves as it is (see Functions, Windows and Aggregates) or a
+    // shape the translator does not know yet. A sample that leaves this list when the
     // provider or this package learns its constructs fails the test, and is
     // removed from it.
     internal static readonly HashSet<string> Refused =
@@ -63,6 +63,7 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "DailyRevenueTrendQuery",
         "DatePartsQuery",
         "DatetimeZoneKindsQuery",
+        "DeclaredOperatorTypesInGroupsQuery",
         "DurationsInPartsQuery",
         "EveryAggregateOverARangeQuery",
         "EveryAggregateOverWindowsQuery",
