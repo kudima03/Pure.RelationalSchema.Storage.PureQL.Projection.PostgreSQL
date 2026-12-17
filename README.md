@@ -57,7 +57,7 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.0 refuses 187 on its own and 148 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, stored in PostgreSQL, the provider 0.1.0-preview.0.13.4 refuses 187 on its own and 148 through this dataset.
 
 ## Known gaps
 
@@ -68,8 +68,8 @@ Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.4.1.0, store
 
 ## Dependencies
 
-- `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.7.1.0
-- `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.11.0
+- `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.7.1.3
+- `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.11.3
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework
