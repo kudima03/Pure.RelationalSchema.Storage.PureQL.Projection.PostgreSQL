@@ -39,7 +39,7 @@ internal sealed class Same
                     _parameters.TryGetValue(first, out ParameterExpression? mapped)
                     && mapped == second
                 ),
-            (ConstantExpression first, ConstantExpression second) => Equals(
+            (ConstantExpression first, ConstantExpression second) => Constants(
                 first.Value,
                 second.Value
             ),
@@ -76,6 +76,27 @@ internal sealed class Same
             (LambdaExpression first, LambdaExpression second) => Lambdas(first, second),
             _ => false,
         };
+    }
+
+    // A constant is the same as an equal one where its equality is its value:
+    // a string, an enum, or a value of the BCL that holds no other (a number,
+    // a date). Any other is the same as itself only: its Equals may throw (a
+    // dataset, a projection, a stored table), or ask what it holds.
+    private static bool Constants(object? left, object? right)
+    {
+        return ReferenceEquals(left, right)
+            || (left is not null && Valued(left.GetType()) && left.Equals(right));
+    }
+
+    private static bool Valued(Type type)
+    {
+        return type == typeof(string)
+            || type.IsEnum
+            || (
+                type.IsValueType
+                && !type.IsGenericType
+                && type.Assembly == typeof(object).Assembly
+            );
     }
 
     private bool All(IReadOnlyList<Expression> left, IReadOnlyList<Expression> right)

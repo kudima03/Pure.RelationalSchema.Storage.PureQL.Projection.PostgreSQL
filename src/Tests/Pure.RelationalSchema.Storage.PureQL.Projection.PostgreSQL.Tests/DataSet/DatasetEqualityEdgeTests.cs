@@ -3,68 +3,79 @@ using Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.DataSet;
 
-// The dataset is a record over its origin: two datasets of one origin are
-// the same dataset, as two records of the same values are equal, and
-// datasets of different origins are not.
+// The dataset has no equality, as its origin has none: Equals and GetHashCode
+// throw NotSupportedException, for the same dataset too, and so does ToString.
 public sealed class DatasetEqualityEdgeTests
 {
-    // The dataset compares its origin, not the dictionary of the origin's
-    // tables each dataset builds for itself, which is equal to itself only.
-    [Fact]
-    public void DatasetsOfOneOriginAreEqual()
+    private static PureQLPostgreSqlSchemaDataSet Dataset(IStoredSchemaDataSet origin)
     {
-        IStoredSchemaDataSet origin = RefusingTable.Schema(
-            Readings.Dataset,
-            new RefusingProvider()
-        );
+        return new PureQLPostgreSqlSchemaDataSet(origin);
+    }
 
-        Assert.True(
-            new PureQLPostgreSqlSchemaDataSet(origin).Equals(
-                new PureQLPostgreSqlSchemaDataSet(origin)
-            )
-        );
-        Assert.True(
-            new PureQLPostgreSqlSchemaDataSet(origin)
-                == new PureQLPostgreSqlSchemaDataSet(origin)
+    private static IStoredSchemaDataSet Origin()
+    {
+        return RefusingTable.Schema(Readings.Dataset, new RefusingProvider());
+    }
+
+    [Fact]
+    public void EqualsThrowsForTheSameDataset()
+    {
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset(Origin());
+
+        _ = Assert.Throws<NotSupportedException>(() => dataset.Equals(dataset));
+        _ = Assert.Throws<NotSupportedException>(() => dataset.Equals((object)dataset));
+    }
+
+    [Fact]
+    public void EqualsThrowsForAnotherDatasetOfTheSameOrigin()
+    {
+        IStoredSchemaDataSet origin = Origin();
+
+        _ = Assert.Throws<NotSupportedException>(() =>
+            Dataset(origin).Equals(Dataset(origin))
         );
     }
 
     [Fact]
-    public void DatasetsOfOneOriginStayEqualOnceTheirTablesAreRead()
+    public void EqualsThrowsForADatasetOfAnotherOrigin()
     {
-        IStoredSchemaDataSet origin = RefusingTable.Schema(
-            Readings.Dataset,
-            new RefusingProvider()
-        );
-        PureQLPostgreSqlSchemaDataSet first = new(origin);
-        PureQLPostgreSqlSchemaDataSet second = new(origin);
+        PureQLPostgreSqlSchemaDataSet first = Dataset(Origin());
+        PureQLPostgreSqlSchemaDataSet second = Dataset(Origin());
 
-        _ = first.Count;
-        _ = second.Values.ToList();
-
-        Assert.True(first.Equals(second));
+        _ = Assert.Throws<NotSupportedException>(() => first.Equals(second));
+        _ = Assert.Throws<NotSupportedException>(() => first != second);
     }
 
     [Fact]
-    public void DatasetsOfDifferentOriginsAreNotEqual()
+    public void EqualsThrowsForNullAndForAnotherType()
     {
-        PureQLPostgreSqlSchemaDataSet first = new(
-            RefusingTable.Schema(Readings.Dataset, new RefusingProvider())
-        );
-        PureQLPostgreSqlSchemaDataSet second = new(
-            RefusingTable.Schema(Readings.Dataset, new RefusingProvider())
-        );
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset(Origin());
 
-        Assert.False(first.Equals(second));
-        Assert.True(first != second);
+        _ = Assert.Throws<NotSupportedException>(() => dataset.Equals(null));
+        _ = Assert.Throws<NotSupportedException>(() => dataset.Equals((object?)null));
+        _ = Assert.Throws<NotSupportedException>(() => dataset.Equals("dataset"));
+    }
+
+    [Fact]
+    public void GetHashCodeThrows()
+    {
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset(Origin());
+
+        _ = Assert.Throws<NotSupportedException>(() => dataset.GetHashCode());
+    }
+
+    [Fact]
+    public void ToStringThrows()
+    {
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset(Origin());
+
+        _ = Assert.Throws<NotSupportedException>(dataset.ToString);
     }
 
     [Fact]
     public void CopyOfADatasetHoldsTheSameTables()
     {
-        PureQLPostgreSqlSchemaDataSet dataset = new(
-            RefusingTable.Schema(Readings.Dataset, new RefusingProvider())
-        );
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset(Origin());
         PureQLPostgreSqlSchemaDataSet copy = dataset with { };
 
         Assert.Same(dataset.Values.Single(), copy.Values.Single());
