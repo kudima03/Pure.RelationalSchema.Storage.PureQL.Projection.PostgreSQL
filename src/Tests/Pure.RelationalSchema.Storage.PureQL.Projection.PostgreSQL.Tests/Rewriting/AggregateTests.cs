@@ -194,6 +194,75 @@ public sealed class AggregateTests
         Assert.False(Same.Is(Expression.Constant(1L), Expression.Constant(1)));
     }
 
+    [Fact]
+    public void EqualValuesAreTheSame()
+    {
+        Assert.True(Same.Is(Expression.Constant(2.5m), Expression.Constant(2.5m)));
+        Assert.True(
+            Same.Is(
+                Expression.Constant(new string('a', 2)),
+                Expression.Constant(new string('a', 2))
+            )
+        );
+        Assert.True(
+            Same.Is(
+                Expression.Constant(DayOfWeek.Monday),
+                Expression.Constant(DayOfWeek.Monday)
+            )
+        );
+        Assert.True(
+            Same.Is(
+                Expression.Constant(null, typeof(string)),
+                Expression.Constant(null, typeof(string))
+            )
+        );
+    }
+
+    [Fact]
+    public void NullIsNotTheSameAsAValue()
+    {
+        Assert.False(
+            Same.Is(Expression.Constant(null, typeof(string)), Expression.Constant("a"))
+        );
+    }
+
+    // A dataset has no equality: two are not the same, and never asked.
+    [Fact]
+    public void ConstantsWithNoEqualityAreNotTheSame()
+    {
+        Assert.False(
+            Same.Is(Expression.Constant(Dataset()), Expression.Constant(Dataset()))
+        );
+    }
+
+    [Fact]
+    public void ConstantIsTheSameAsItself()
+    {
+        PureQLPostgreSqlSchemaDataSet dataset = Dataset();
+
+        Assert.True(Same.Is(Expression.Constant(dataset), Expression.Constant(dataset)));
+    }
+
+    // A tuple and a value of another assembly compare what they hold, which
+    // may have no equality: each is the same as itself only.
+    [Fact]
+    public void ValuesThatHoldOthersAreNotTheSame()
+    {
+        Assert.False(
+            Same.Is(Expression.Constant((1L, 2L)), Expression.Constant((1L, 2L)))
+        );
+        Assert.False(
+            Same.Is(Expression.Constant(new Held(1)), Expression.Constant(new Held(1)))
+        );
+    }
+
+    private static PureQLPostgreSqlSchemaDataSet Dataset()
+    {
+        return new PureQLPostgreSqlSchemaDataSet(
+            RefusingTable.Schema(Readings.Dataset, new RefusingProvider())
+        );
+    }
+
     // Every kind of node the interpreter writes: members, conversions, a
     // constructor, an array, a default, a conditional and calls.
     private static Expression Built()
@@ -217,4 +286,6 @@ public sealed class AggregateTests
     {
         return TreeText.Of(Aggregates.Evaluated(tree));
     }
+
+    private readonly record struct Held(long Value);
 }
