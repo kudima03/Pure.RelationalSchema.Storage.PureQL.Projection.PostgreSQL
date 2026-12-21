@@ -5,6 +5,12 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `Equals` of `PureQLPostgreSqlSchemaDataSet` throws `NotSupportedException` for every argument, also for the dataset itself, `null` and another type, and so do `GetHashCode` and `ToString`, which threw it already through the origin. Two datasets of one origin were equal, and `Equals` of datasets of different origins threw once the origin's `Equals` threw (`Pure.Collections.Generic` 0.1.0-preview.4.0.0). This also affects `==` and `!=` between two different instances and `x == null` on a non-null variable: use `x is null`.
+
 ## [0.1.0-preview.0.2.2] - 2026-12-17
 
 ### Fixed

@@ -20,7 +20,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //
 // A table is the origin's table in every other respect: it has its schema
 // and its rows, and LINQ composed over it runs on the origin's provider. A
-// table held in memory (LINQ to Objects) is the origin's table itself.
+// table held in memory (LINQ to Objects) is the origin's table itself. A
+// dataset has no equality and no text: Equals, GetHashCode and ToString throw
+// NotSupportedException.
 public sealed record PureQLPostgreSqlSchemaDataSet : IStoredSchemaDataSet
 {
     private readonly IStoredSchemaDataSet _origin;
@@ -52,20 +54,21 @@ public sealed record PureQLPostgreSqlSchemaDataSet : IStoredSchemaDataSet
 
     public IStoredTableDataSet this[ITable key] => _tables[key];
 
-    // Two datasets of one origin are one dataset: their tables are the
-    // origin's, each built for itself.
+    // The equality of a dataset is its origin's, which throws; so does this
+    // one: for the same dataset, for another and for null.
     public bool Equals(PureQLPostgreSqlSchemaDataSet? other)
     {
-        return other is not null
-            && EqualityComparer<IStoredSchemaDataSet>.Default.Equals(
-                _origin,
-                other._origin
-            );
+        throw new NotSupportedException();
     }
 
     public override int GetHashCode()
     {
-        return EqualityComparer<IStoredSchemaDataSet>.Default.GetHashCode(_origin);
+        throw new NotSupportedException();
+    }
+
+    public override string ToString()
+    {
+        throw new NotSupportedException();
     }
 
     public bool ContainsKey(ITable key)

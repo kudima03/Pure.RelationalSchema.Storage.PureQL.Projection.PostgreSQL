@@ -150,16 +150,6 @@ public sealed class PlumbingEdgeTests
     }
 
     [Fact]
-    public void DatasetEqualsItself()
-    {
-        PureQLPostgreSqlSchemaDataSet dataset = Refusing(out _);
-
-        Assert.True(dataset.Equals(dataset));
-        Assert.False(dataset.Equals(null));
-        Assert.Equal(dataset, dataset with { });
-    }
-
-    [Fact]
     public void TextAndHashOfTheDatasetBehaveAsTheOrigins()
     {
         using NpgsqlConnection connection = new();
