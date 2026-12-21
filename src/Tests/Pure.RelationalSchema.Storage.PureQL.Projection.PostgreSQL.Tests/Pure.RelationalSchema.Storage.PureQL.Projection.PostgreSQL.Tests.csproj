@@ -11,17 +11,17 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference
       Include="Pure.RelationalSchema.Storage.PostgreSQL.Querying"
-      Version="0.1.0-preview.0.13.4"
+      Version="0.1.0-preview.1.0.0"
     />
     <PackageReference
       Include="Pure.RelationalSchema.Storage.PureQL.Projection.Parameters"
-      Version="0.1.0-preview.0.4.0"
+      Version="0.1.0-preview.1.0.0"
     />
     <PackageReference
       Include="Pure.RelationalSchema.Storage.Samples"
-      Version="0.1.0-preview.1.3.0"
+      Version="0.1.0-preview.2.0.0"
     />
-    <PackageReference Include="PureQL.CSharp.Model.Samples" Version="0.1.0-preview.4.1.0" />
+    <PackageReference Include="PureQL.CSharp.Model.Samples" Version="0.1.0-preview.5.0.0" />
     <PackageReference Include="PureQL.CSharp.Model.Serialization" Version="0.1.0-preview.7.0.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.16.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

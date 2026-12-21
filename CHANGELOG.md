@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** `Equals` of `PureQLPostgreSqlSchemaDataSet` throws `NotSupportedException` for every argument, also for the dataset itself, `null` and another type, and so do `GetHashCode` and `ToString`, which threw it already through the origin. Two datasets of one origin were equal, and `Equals` of datasets of different origins threw once the origin's `Equals` threw (`Pure.Collections.Generic` 0.1.0-preview.4.0.0). This also affects `==` and `!=` between two different instances and `x == null` on a non-null variable: use `x is null`.
+- Takes `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.8.0.0, `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.11.4, `Pure.Collections.Generic` 0.1.0-preview.4.0.0 and `Pure.RelationalSchema.HashCodes` 4.0.0 (tested through `Pure.RelationalSchema.Storage.PostgreSQL.Querying` 0.1.0-preview.1.0.0). The interpreter now compares a decimal range bound exactly, as PostgreSQL does, so a window whose `range` is a decimal distance has one result translated and in memory ([interpreter #293](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection/issues/293)).
 
 ## [0.1.0-preview.0.2.2] - 2026-12-17
 

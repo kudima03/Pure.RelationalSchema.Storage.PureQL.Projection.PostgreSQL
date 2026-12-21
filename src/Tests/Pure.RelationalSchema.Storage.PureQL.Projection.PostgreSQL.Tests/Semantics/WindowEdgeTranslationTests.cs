@@ -723,16 +723,10 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
 
     // A key within a distance of the current row's, compared exactly as the
     // specification says ("the rows whose sort key lies within a distance"):
-    // 1.5 is not within 0.7499999999999999999999999999 of 2.25. PostgreSQL
-    // (numeric) leaves it out, count 1; the interpreter computes the bound
-    // 2.25 - 0.7499999999999999999999999999 as a decimal of 28 digits, which
-    // rounds it to 1.5, and counts 3 (RangeBounds.Moved, Exact.Add), still
-    // in 0.1.0-preview.7.1.0.
-    [Fact(
-        Skip = "Bug (interpreter, kudima03/Pure.RelationalSchema.Storage.PureQL.Projection#293, open): "
-            + "a decimal range bound is rounded to 28 digits in memory (count 3), "
-            + "exact in PostgreSQL (count 1)"
-    )]
+    // 1.5 is not within 0.7499999999999999999999999999 of 2.25, in memory
+    // (the bound is exact since interpreter 0.1.0-preview.8.0.0, #293) and in
+    // PostgreSQL (numeric) alike.
+    [Fact]
     public void RangeOfADecimalDistanceIsExact()
     {
         string over = Framed(
