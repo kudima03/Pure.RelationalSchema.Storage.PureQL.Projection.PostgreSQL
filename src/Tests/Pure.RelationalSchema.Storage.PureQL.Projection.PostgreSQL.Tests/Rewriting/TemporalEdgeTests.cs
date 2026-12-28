@@ -6,11 +6,11 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 
 // The edges of the rewritten parts and periods of dates and times, no Docker:
 // the shapes of rewritten functions nested in one another and over another
-// function's result; the overloads of a zone, the ISO week, the months between
-// and the parts constructors left as they are; and the .NET meaning of every
-// rewritten shape over the ends of the calendar and the clock, as the
-// translator computes it in memory where the operand is a literal or a
-// parameter (a subtree without a row is evaluated, not written as SQL).
+// function's result; the overloads of a zone left as they are; and the .NET
+// meaning of every rewritten shape over the ends of the calendar and the
+// clock, as the translator computes it in memory where the operand is a
+// literal or a parameter (a subtree without a row is evaluated, not written
+// as SQL).
 public sealed class TemporalEdgeTests
 {
     public static TheoryData<Expression<Func<Values, object>>, string> Nested =>
@@ -124,12 +124,8 @@ public sealed class TemporalEdgeTests
             v => PureQLTime.StartOfDay(v.Instant, v.Zone),
             v => PureQLTime.LocalTime(v.Instant, "Europe/Berlin"),
             v => PureQLTime.DatetimeFromParts(v.Date, v.Time, "Europe/Berlin"),
-            v => PureQLTime.DiffMonths(v.Instant, v.Instant),
             v => PureQLTime.DiffMonths(v.Instant, v.Instant, "Europe/Berlin"),
             v => PureQLTime.AddMonths(v.Instant, 1L, "Europe/Berlin"),
-            v => PureQLTime.TimeFromParts(v.Days, 0L, 0.0000005m),
-            v => PureQLTime.Week(DateOnly.FromDateTime(v.Instant)),
-            v => PureQLTime.WeekYear(DateOnly.FromDateTime(v.Instant)),
             v => PureQLTime.IsZone(v.Zone),
         ];
 
@@ -148,6 +144,8 @@ public sealed class TemporalEdgeTests
         {
             { nameof(PureQLTime.Quarter), typeof(DateOnly) },
             { nameof(PureQLTime.DayOfWeek), typeof(DateOnly) },
+            { nameof(PureQLTime.Week), typeof(DateOnly) },
+            { nameof(PureQLTime.WeekYear), typeof(DateOnly) },
             { nameof(PureQLTime.StartOfYear), typeof(DateOnly) },
             { nameof(PureQLTime.StartOfQuarter), typeof(DateOnly) },
             { nameof(PureQLTime.StartOfMonth), typeof(DateOnly) },
@@ -192,6 +190,181 @@ public sealed class TemporalEdgeTests
         {
             Assert.Equal(Instant(function(input)), Instant(rewritten(input)));
         }
+    }
+
+    // The first and the last days of every year, so of a year of every length
+    // from every day of the week.
+    [Fact]
+    public void WeekIsTheIsoWeekAroundEveryNewYear()
+    {
+        Func<DateOnly, long> week = Shaped<DateOnly, long>(day => PureQLTime.Week(day));
+        Func<DateOnly, long> year = Shaped<DateOnly, long>(day =>
+            PureQLTime.WeekYear(day)
+        );
+
+        foreach (int number in Enumerable.Range(1, 9999))
+        {
+            DateOnly first = new(number, 1, 1);
+            DateOnly last = new(number, 12, 31);
+
+            foreach (int days in Enumerable.Range(0, 8))
+            {
+                Assert.Equal(
+                    PureQLTime.Week(first.AddDays(days)),
+                    week(first.AddDays(days))
+                );
+                Assert.Equal(
+                    PureQLTime.WeekYear(first.AddDays(days)),
+                    year(first.AddDays(days))
+                );
+                Assert.Equal(
+                    PureQLTime.Week(last.AddDays(-days)),
+                    week(last.AddDays(-days))
+                );
+                Assert.Equal(
+                    PureQLTime.WeekYear(last.AddDays(-days)),
+                    year(last.AddDays(-days))
+                );
+            }
+        }
+    }
+
+    // Every pair of the days around the ends of the months of a leap year and
+    // of the ends of the calendar.
+    [Fact]
+    public void MonthsBetweenDatesAreThoseOfTheFunction()
+    {
+        Func<(DateOnly Left, DateOnly Right), long> shape = Shaped<
+            (DateOnly Left, DateOnly Right),
+            long
+        >(pair => PureQLTime.DiffMonths(pair.Left, pair.Right));
+        DateOnly[] days = [.. MonthEnds()];
+
+        foreach (DateOnly left in days)
+        {
+            foreach (DateOnly right in days)
+            {
+                Assert.Equal(PureQLTime.DiffMonths(left, right), shape((left, right)));
+            }
+        }
+    }
+
+    [Fact]
+    public void MonthsBetweenInstantsAreThoseOfTheFunction()
+    {
+        Func<(DateTime Left, DateTime Right), long> shape = Shaped<
+            (DateTime Left, DateTime Right),
+            long
+        >(pair => PureQLTime.DiffMonths(pair.Left, pair.Right));
+        TimeOnly[] clocks = [TimeOnly.MinValue, new(10, 0), new(863_999_999_990L)];
+        DateTime[] instants =
+        [
+            .. MonthEnds()
+                .Where((_, index) => index % 2 == 0)
+                .SelectMany(day =>
+                    clocks.Select(clock => day.ToDateTime(clock, DateTimeKind.Utc))
+                ),
+        ];
+
+        foreach (DateTime left in instants)
+        {
+            foreach (DateTime right in instants)
+            {
+                Assert.Equal(PureQLTime.DiffMonths(left, right), shape((left, right)));
+            }
+        }
+    }
+
+    // The same time, or an error from both: parts at the ends of their ranges
+    // and beyond, seconds that round up to a microsecond, to 60 and to 0.
+    [Fact]
+    public void TimeFromPartsIsThatOfTheFunctionOrFailsAsIt()
+    {
+        Func<(long Hour, long Minute, decimal Second), TimeOnly> shape = Shaped<
+            (long Hour, long Minute, decimal Second),
+            TimeOnly
+        >(parts => PureQLTime.TimeFromParts(parts.Hour, parts.Minute, parts.Second));
+        long[] hours = [long.MinValue, -1, 0, 7, 23, 24, 4_294_967_296, long.MaxValue];
+        long[] minutes = [-4_294_967_296, -1, 0, 30, 59, 60, 4_294_967_301];
+        decimal[] seconds =
+        [
+            decimal.MinValue,
+            -1m,
+            -0.0000001m,
+            0m,
+            0.0000004999999999999999999999m,
+            0.0000005m,
+            15.25m,
+            59.999999m,
+            59.9999994999999999999999999m,
+            59.9999995m,
+            60m,
+            decimal.MaxValue,
+        ];
+
+        foreach (long hour in hours)
+        {
+            foreach (long minute in minutes)
+            {
+                foreach (decimal second in seconds)
+                {
+                    Assert.Equal(
+                        TimeOrFailure(() =>
+                            PureQLTime.TimeFromParts(hour, minute, second)
+                        ),
+                        TimeOrFailure(() => shape((hour, minute, second)))
+                    );
+                }
+            }
+        }
+    }
+
+    private static TimeOnly? TimeOrFailure(Func<TimeOnly> time)
+    {
+        try
+        {
+            return time();
+        }
+        catch (Exception exception)
+            when (exception is ArgumentOutOfRangeException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    private static IEnumerable<DateOnly> MonthEnds()
+    {
+        DateOnly[] ends =
+        [
+            .. Enumerable.Range(1, 12).Select(month => new DateOnly(2024, month, 1)),
+            new(2023, 3, 1),
+            new(2025, 3, 1),
+            new(1900, 3, 1),
+        ];
+
+        return
+        [
+            .. ends.SelectMany(first =>
+                Enumerable.Range(-4, 6).Select(days => first.AddDays(days))
+            ),
+            new(1, 1, 1),
+            new(1, 1, 31),
+            new(1, 2, 28),
+            new(9999, 11, 30),
+            new(9999, 12, 30),
+            new(9999, 12, 31),
+        ];
+    }
+
+    // The .NET meaning of the shape a function becomes.
+    private static Func<TIn, TOut> Shaped<TIn, TOut>(Expression<Func<TIn, TOut>> function)
+    {
+        Expression<Func<TIn, TOut>> shape =
+            (Expression<Func<TIn, TOut>>)Rewriter.Rewritten(function);
+
+        Assert.DoesNotContain("PureQLTime", TreeText.Of(shape), StringComparison.Ordinal);
+
+        return shape.Compile();
     }
 
     private static Func<object, object> Compiled(

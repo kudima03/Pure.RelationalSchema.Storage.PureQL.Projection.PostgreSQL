@@ -46,8 +46,11 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `asString` of a `decimal` | the value rounded as the specification rounds it, `RTRIM(RTRIM(CAST(ROUND(x, 28) AS text), '0'), '.')`; the arithmetic of its operand (`add`, `subtract`, `multiply`, `divide`, `sum`, `average`, `abs`, `round`) is computed again, every result rounded once to 28 digits and failing from 10^28 on |
 | `asInteger`, `asDecimal`, `asBoolean`, `asDate`, `asTime`, `asDatetime`, `asUuid` of a `string`, and their `tryAs...` | a cast (`TO_DATE` for a date) under a `CASE` that holds only for the one spelling of the type's literal, checked with `RTRIM`, `REPLACE`, `SUBSTRING`, `LENGTH` and `LIKE`; any other text is `NULL` for `tryAs...` and fails the statement for `as...`, only where a row evaluates it |
 | `modulo`, `integerDivide` | numeric `%`, exact, and an exact division of a multiple |
-| `round`, `truncate` with literal or parameter `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder |
+| `round`, `truncate` with `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder; the power of ten of `digits` a row computes is the exact product of the powers of its bits |
 | `quarter`, `dayOfWeek`, `microsecond`, `startOfYear` ... `startOfSecond` without a zone | built from `EXTRACT`ed parts with `MAKE_DATE`, `MAKE_TIME`, `MAKE_TIMESTAMP`, a datetime of the kind `Utc`, as every datetime of a tree is |
+| `week`, `weekYear` without a zone | the day of the year and the year of the Thursday of the ISO week, a whole number of weeks after 0001-01-04 |
+| `dateDiffMonths`, `datetimeDiffMonths` without a zone | the calendar months between the two in integers, less one when the earlier plus that many months (`INTERVAL '1 month'`) is past the later |
+| `timeFromParts` | `MAKE_TIME` of the hour and the minute, which fails for a part out of its range (also a second below 0, or 60 once rounded), plus the second rounded to the microsecond as an interval of whole microseconds |
 
 A function whose operands read no row (literals and parameters) is not rewritten: the translator computes such a part of a tree in .NET before it writes the statement, where a BCL shape has .NET's meaning (`string.Length` counts UTF-16 units, `IndexOf` and `ToString` follow the culture), so it is left the interpreter's own function, which the translator then calls. The remainder of two such integers is the interpreter's `Modulo` for the same reason (`long.MinValue % -1` overflows in .NET).
 
@@ -61,10 +64,10 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
 - `asString` of a decimal whose digits in PostgreSQL are not the specification's and cannot be computed again: a quotient, an average or arithmetic over arithmetic that a subquery (or the rows of a window or a recursion) has computed, a function left in memory, a rounding to computed `digits`, and arithmetic so deep that its text would repeat a value more than 150 times (a sum of five operands, an average of quotients);
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
-- `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
+- `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 132 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 124 through this dataset.
 
 ## Known gaps
 

@@ -2,9 +2,11 @@ using System.Linq.Expressions;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
-// The parts and periods of dates and times without a zone, built from the
-// parts PostgreSQL extracts (EXTRACT, as integers) and the constructors the
-// translator writes as MAKE_DATE, MAKE_TIME and MAKE_TIMESTAMP: a datetime is
+// The parts and periods of dates and times without a zone, the ISO week, the
+// months between and a time from parts, built from the parts PostgreSQL
+// extracts (EXTRACT, as integers), its date and interval arithmetic and the
+// constructors the translator writes as MAKE_DATE, MAKE_TIME and
+// MAKE_TIMESTAMP, which fail for a part out of range: a datetime is
 // read and built in UTC, as a timestamp holds it, and of the kind Utc, as
 // every datetime of a tree is: one value of two kinds (a coalesce, a column
 // of a union) is a column of no type to the translator.
@@ -32,6 +34,98 @@ internal static class Temporal
         return Expression.Convert(
             Expression.Add(FromMonday(call.Arguments[0]), One),
             typeof(long)
+        );
+    }
+
+    // week: the ISO week is the one its Thursday is in, counted from the
+    // first Thursday of the year: (day of the year of the Thursday - 1) / 7
+    // + 1.
+    public static Expression Week(MethodCallExpression call)
+    {
+        return Expression.Convert(
+            Expression.Add(
+                Expression.Divide(
+                    Expression.Subtract(
+                        Part(Thursday(call.Arguments[0]), "DayOfYear"),
+                        One
+                    ),
+                    Expression.Constant(7)
+                ),
+                One
+            ),
+            typeof(long)
+        );
+    }
+
+    // weekYear: the year of the Thursday of the ISO week.
+    public static Expression WeekYear(MethodCallExpression call)
+    {
+        return Expression.Convert(
+            Part(Thursday(call.Arguments[0]), "Year"),
+            typeof(long)
+        );
+    }
+
+    // The whole months from right to left: those from the earlier to the
+    // later, negative when left is the earlier.
+    public static Expression DiffMonths(MethodCallExpression call)
+    {
+        Expression left = call.Arguments[0];
+        Expression right = call.Arguments[1];
+
+        return Expression.Convert(
+            Expression.Condition(
+                Expression.GreaterThanOrEqual(left, right),
+                Months(right, left),
+                Expression.Negate(Months(left, right))
+            ),
+            typeof(long)
+        );
+    }
+
+    // timeFromParts: the time of the hour and the minute plus the second,
+    // rounded half away from zero to a microsecond, as an exact number of
+    // ticks. MAKE_TIME fails for an hour and a minute out of range, and is
+    // given the minute -1 where the second is below 0, also one that rounds
+    // to 0, or is 60 once rounded.
+    public static Expression TimeFromParts(MethodCallExpression call)
+    {
+        Expression second = call.Arguments[2];
+        Expression rounded = Expression.Call(
+            typeof(Math).GetMethod(
+                nameof(Math.Round),
+                [typeof(decimal), typeof(int), typeof(MidpointRounding)]
+            )!,
+            second,
+            Expression.Constant(6),
+            Expression.Constant(MidpointRounding.AwayFromZero)
+        );
+        Expression minute = Expression.Condition(
+            Expression.AndAlso(
+                Expression.GreaterThanOrEqual(second, Expression.Constant(0m)),
+                Expression.LessThan(rounded, Expression.Constant(60m))
+            ),
+            Expression.ConvertChecked(call.Arguments[1], typeof(int)),
+            Expression.Constant(-1)
+        );
+
+        return Expression.Call(
+            Expression.New(
+                typeof(TimeOnly).GetConstructor([typeof(int), typeof(int)])!,
+                Expression.ConvertChecked(call.Arguments[0], typeof(int)),
+                minute
+            ),
+            typeof(TimeOnly).GetMethod(nameof(TimeOnly.Add), [typeof(TimeSpan)])!,
+            Expression.Call(
+                typeof(TimeSpan).GetMethod(nameof(TimeSpan.FromTicks), [typeof(long)])!,
+                Expression.Convert(
+                    Expression.Multiply(
+                        rounded,
+                        Expression.Constant((decimal)TimeSpan.TicksPerSecond)
+                    ),
+                    typeof(long)
+                )
+            )
         );
     }
 
@@ -142,6 +236,57 @@ internal static class Temporal
                 Expression.Constant(6)
             ),
             Expression.Constant(7)
+        );
+    }
+
+    // The Thursday of the ISO week of a date: 0001-01-01 is a Monday, so the
+    // whole weeks since it are added to its Thursday. It is a date also for
+    // the last day, 9999-12-31, a Friday.
+    private static Expression Thursday(Expression operand)
+    {
+        ConstantExpression week = Expression.Constant(7);
+
+        return Expression.Call(
+            Expression.Constant(new DateOnly(1, 1, 4)),
+            typeof(DateOnly).GetMethod(nameof(DateOnly.AddDays), [typeof(int)])!,
+            Expression.Multiply(
+                Expression.Divide(Part(operand, nameof(DateOnly.DayNumber)), week),
+                week
+            )
+        );
+    }
+
+    // The largest number of months that, added to a date or a datetime with
+    // the day clamped to the end of the month, give one not later than
+    // another, which is not earlier: the calendar months between the two,
+    // less one when they lead past it.
+    private static Expression Months(Expression from, Expression to)
+    {
+        Expression months = Expression.Subtract(Month(to), Month(from));
+
+        return Expression.Subtract(
+            months,
+            Expression.Condition(
+                Expression.GreaterThan(
+                    Expression.Call(
+                        from,
+                        from.Type.GetMethod(nameof(DateOnly.AddMonths), [typeof(int)])!,
+                        months
+                    ),
+                    to
+                ),
+                One,
+                Zero
+            )
+        );
+    }
+
+    // The calendar months since the year 0: year * 12 + month.
+    private static Expression Month(Expression operand)
+    {
+        return Expression.Add(
+            Expression.Multiply(Part(operand, "Year"), Expression.Constant(12)),
+            Part(operand, "Month")
         );
     }
 

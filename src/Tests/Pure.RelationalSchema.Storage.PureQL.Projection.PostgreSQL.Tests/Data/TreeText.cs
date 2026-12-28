@@ -28,6 +28,7 @@ internal static class TreeText
         [ExpressionType.MultiplyChecked] = "*",
         [ExpressionType.Divide] = "/",
         [ExpressionType.Modulo] = "%",
+        [ExpressionType.And] = "&",
         [ExpressionType.AndAlso] = "&&",
         [ExpressionType.OrElse] = "||",
         [ExpressionType.Equal] = "==",

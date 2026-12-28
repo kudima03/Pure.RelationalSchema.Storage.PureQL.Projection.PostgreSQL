@@ -37,13 +37,17 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - modulo and integerDivide: PostgreSQL's numeric % is the exact remainder
 //   of the quotient truncated toward zero, and an exact multiple of the
 //   divisor divides exactly; bigint % -1 is 0.
-// - round and truncate with digits that are a literal or a parameter: ROUND
-//   to that many places (half away from zero, or half to even, which the
-//   translator decides itself), scaled by an exact multiplication by a power
-//   of ten for a negative number of places, and truncation as the operand
-//   less its exact remainder by that power.
-// - quarter, dayOfWeek and microsecond, and startOfYear ... startOfSecond
-//   without a zone, built from the parts PostgreSQL extracts.
+// - round and truncate with digits: ROUND to that many places (half away
+//   from zero, or half to even, which the translator decides itself), scaled
+//   by an exact multiplication by a power of ten for a negative number of
+//   places, and truncation as the operand less its exact remainder by that
+//   power. The power of ten of digits a row computes is a product of the
+//   powers of its bits, as POWER of a double is not exact above 10^22.
+// - quarter, dayOfWeek, week, weekYear and microsecond, startOfYear ...
+//   startOfSecond and the months between without a zone, and a time from
+//   parts, built from the parts PostgreSQL extracts. The date from parts and
+//   the other date and time arithmetic without a zone are .NET's own members
+//   in the interpreter's tree.
 //
 // Left as they are, so they run in memory:
 // - upper, lower, foldCase, removeDiacritics: PostgreSQL maps case by the
@@ -58,10 +62,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   be computed again (Decimals).
 // - powers, roots, logarithms and trigonometry, correctly rounded to 28
 //   digits in the specification and computed by PostgreSQL to fewer.
-// - round and truncate with computed digits, and the parts and periods of a
-//   zone (the first instant of a local time, the zone database), the ISO
-//   week, the months between and the month arithmetic of a zone, and dates
-//   and times from parts, whose seconds PostgreSQL takes as a double.
+// - the parts and periods of a zone (the first instant of a local time, the
+//   zone database), and the months between, the month arithmetic and the
+//   datetime from parts of a zone.
 internal static class Functions
 {
     private static readonly Dictionary<
@@ -342,6 +345,15 @@ internal static class Functions
         ] = Numbers.Round,
         [
             Key(
+                typeof(Math),
+                nameof(Math.Round),
+                typeof(decimal),
+                typeof(int),
+                typeof(MidpointRounding)
+            )
+        ] = Numbers.RoundToPlaces,
+        [
+            Key(
                 typeof(PureQLMath),
                 nameof(PureQLMath.Truncate),
                 typeof(decimal),
@@ -360,6 +372,35 @@ internal static class Functions
             Temporal.Quarter,
         [Key(typeof(PureQLTime), nameof(PureQLTime.DayOfWeek), typeof(DateOnly))] =
             Temporal.DayOfWeek,
+        [Key(typeof(PureQLTime), nameof(PureQLTime.Week), typeof(DateOnly))] =
+            Temporal.Week,
+        [Key(typeof(PureQLTime), nameof(PureQLTime.WeekYear), typeof(DateOnly))] =
+            Temporal.WeekYear,
+        [
+            Key(
+                typeof(PureQLTime),
+                nameof(PureQLTime.DiffMonths),
+                typeof(DateOnly),
+                typeof(DateOnly)
+            )
+        ] = Temporal.DiffMonths,
+        [
+            Key(
+                typeof(PureQLTime),
+                nameof(PureQLTime.DiffMonths),
+                typeof(DateTime),
+                typeof(DateTime)
+            )
+        ] = Temporal.DiffMonths,
+        [
+            Key(
+                typeof(PureQLTime),
+                nameof(PureQLTime.TimeFromParts),
+                typeof(long),
+                typeof(long),
+                typeof(decimal)
+            )
+        ] = Temporal.TimeFromParts,
         [Key(typeof(PureQLTime), nameof(PureQLTime.Microsecond), typeof(TimeOnly))] =
             Temporal.Microsecond,
         [Key(typeof(PureQLTime), nameof(PureQLTime.StartOfYear), typeof(DateOnly))] =
