@@ -15,13 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `substring`, `position` with a start, `trim` / `trimStart` / `trimEnd` of removables of one code point each (literals or parameters), `concatWith`, and `padStart` / `padEnd` to a literal or parameter length up to 1000 run in PostgreSQL. A start below 1 or a negative length fails the statement, for the rows that compute it.
 - `week`, `weekYear`, `dateDiffMonths` and `datetimeDiffMonths` without a zone, and `timeFromParts`, run in PostgreSQL: every date and time function without a time zone now does.
 - `truncate`, `round` of an integer and `round` of a decimal half to even with `digits` computed by a row, and `truncate` and `round` of an integer with `digits` below the largest power of ten a value has (`-29` for a decimal, `-19` for `truncate` of an integer), run in PostgreSQL.
-- `variancePopulation`, `varianceSample`, `standardDeviationPopulation`, `standardDeviationSample`, `covariancePopulation`, `covarianceSample`, `correlation`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them, or its root, rounded once to the specification's 28 digits. `median`, the percentiles and `mode` still run in memory.
+- `variancePopulation`, `varianceSample`, `standardDeviationPopulation`, `standardDeviationSample`, `covariancePopulation`, `covarianceSample`, `correlation`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them, or its root, rounded once to the specification's 28 digits.
+- `median`, `percentileContinuous`, `percentileDiscrete` and `mode` run in PostgreSQL, of every type, over a group, over all rows and over a window, with exactly the specification's result: the values are sorted and read by position, not by `PERCENTILE_CONT` (of double precision) or `MODE()` (whose choice among several is not the least). No PostgreSQL newer than 13 is needed. A date an operation of the query moves outside the years 0001 to 9999 fails the statistic, as in memory.
+- `average` of a constant runs in PostgreSQL.
 - `average` over a window runs in PostgreSQL, also of dates, datetimes and times: the sum and the count of the window, divided exactly and rounded once to 28 digits.
 - `min` and `max` of uuids over a window run in PostgreSQL.
 - `first` and `last` over a window run in PostgreSQL: in any order over the whole partition, and over a frame in the order of the window, its first keys or the reverse of them.
 - `"all"` in a range towards smaller keys over a date or a datetime that may be null, and a range in days on one side and in months on the other, run in PostgreSQL.
 - `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
-- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 91 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 79 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
 
 ### Changed
 
