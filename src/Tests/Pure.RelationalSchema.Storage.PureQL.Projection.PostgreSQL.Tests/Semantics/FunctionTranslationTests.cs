@@ -326,7 +326,6 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
                 ("exponent", Literal("integer", "2"))
             ),
             Unary("sqrt", "decimal", false, "id"),
-            Unary("week", "integer", true, "day"),
             Op(
                 "matchesRegex",
                 "boolean",

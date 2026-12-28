@@ -42,7 +42,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     internal static readonly HashSet<string> Refused =
     [
         "AbsentAndNullableOperandsQuery",
-        "AddingAndTakingTheDifferenceQuery",
         "AggregatesOverExactValuesQuery",
         "AsStringOfEveryTypeQuery",
         "AsStringOfOperatorResultsQuery",
@@ -61,7 +60,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "CountDistinctSelectorKindsQuery",
         "CovarianceAndCorrelationPerTenantQuery",
         "DailyRevenueTrendQuery",
-        "DatePartsQuery",
         "DatetimeZoneKindsQuery",
         "DeclaredOperatorTypesInGroupsQuery",
         "DurationsInPartsQuery",
@@ -73,8 +71,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "FixedWidthReportLinesQuery",
         "FoldCaseQuery",
         "FrameOfEveryFormQuery",
-        "FromPartsInAGroupedQuery",
-        "FromPartsInATotalQuery",
         "GreatestAndLeastOfEveryTypeQuery",
         "GroupingWithoutAccentsQuery",
         "GrowthPerUserQuery",
@@ -106,7 +102,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "LocalWeekdayAndHourQuery",
         "MatchingWithoutCaseOverJoinsQuery",
         "MonthArithmeticOfLocalDatesQuery",
-        "MonthsBetweenQuery",
         "MonthsInALocalCalendarQuery",
         "MovingAveragesQuery",
         "NormalizeCornersQuery",
@@ -126,7 +121,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "PairStatisticsInATotalQuery",
         "PairStatisticsOperandKindsQuery",
         "PairStatisticsOverWindowsQuery",
-        "PartsAndBackQuery",
         "PartsLiftedOverEveryPartQuery",
         "PathCountsPerDepthQuery",
         "PowersAndLogarithmsCornersQuery",
@@ -187,7 +181,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "WindowsKeyedByRowExpressionsQuery",
         "WindowsOverNullableFieldsQuery",
         "ZoneExpressionKindsQuery",
-        "ZoneFreeOperatorsInEveryClauseQuery",
         "ZoneNameFormsQuery",
     ];
 

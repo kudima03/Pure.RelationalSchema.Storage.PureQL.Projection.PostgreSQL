@@ -30,6 +30,8 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
     [
         ("quarter", "integer"),
         ("dayOfWeek", "integer"),
+        ("week", "integer"),
+        ("weekYear", "integer"),
         ("startOfWeek", "date"),
         ("startOfMonth", "date"),
         ("startOfQuarter", "date"),
@@ -48,6 +50,8 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
     [
         ("quarter", "integer"),
         ("dayOfWeek", "integer"),
+        ("week", "integer"),
+        ("weekYear", "integer"),
         ("microsecond", "integer"),
         ("startOfYear", "datetime"),
         ("startOfQuarter", "datetime"),
@@ -640,8 +644,7 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     // The overloads of a zone (over the readings whose local date is in the
-    // calendar), the ISO week, the months between and the dates and times
-    // from parts: refused, so that they run in memory, with the same result.
+    // calendar): refused, so that they run in memory, with the same result.
     public static TheoryData<string> KeptFunctions =>
         [
             Zoned("quarter", "integer", "Europe/Berlin"),
@@ -654,29 +657,14 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
             Zoned("startOfHour", "datetime", "Asia/Kolkata"),
             Zoned("startOfMinute", "datetime", "Asia/Kathmandu"),
             Zoned("hour", "integer", "Asia/Kathmandu"),
-            Unary("week", "integer", true, At),
-            Unary("weekYear", "integer", true, Day),
-            Op(
-                "dateDiffMonths",
-                "integer",
-                true,
-                ("left", Day),
-                ("right", Literal("date", "\"2024-01-31\""))
-            ),
+            Zoned("week", "integer", "Asia/Kathmandu"),
             Op(
                 "datetimeDiffMonths",
                 "integer",
                 true,
                 ("left", At),
-                ("right", Literal("datetime", "\"2024-01-31T10:00:00Z\""))
-            ),
-            Op(
-                "timeFromParts",
-                "time",
-                false,
-                ("hour", Literal("integer", "23")),
-                ("minute", Literal("integer", "59")),
-                ("second", Multiplied("decimal", "\"5.9999995\""))
+                ("right", Literal("datetime", "\"2024-01-31T10:00:00Z\"")),
+                ("zone", Literal("string", "\"Europe/Berlin\""))
             ),
             Op(
                 "datetimeFromParts",
