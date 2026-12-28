@@ -48,6 +48,8 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters of one code point each | `BTRIM`, `LTRIM`, `RTRIM` |
 | `concatWith` | each value that is not null after a separator, joined with `\|\|`, less the first separator |
 | `padStart`, `padEnd` to a literal or parameter `length` up to 1000, with a `fill` that reads no row | the padding written in the statement, as much of it as the operand is short of: `SUBSTRING('00000', 1, GREATEST(5 - LENGTH(x), 0)) \|\| x` |
+| `matchesRegex` | `x COLLATE "C" ~ '...'`: the pattern written as an advanced regular expression of PostgreSQL, its classes as ranges of code points, its quantifiers greedy and its groups not capturing, which changes nothing in whether it matches |
+| `extractRegex`, `replaceRegex` of a pattern whose match by the specification's rule (alternatives from left to right, each quantifier greedy or lazy as written) is, for every text, the longest one at its place, or for every text the shortest | `REGEXP_SUBSTR` (PostgreSQL 15 or later) and `REGEXP_REPLACE(..., 'g')`, which find the longest match, or the shortest one of `(?:...){1,1}?`; a backslash in the replacement is doubled. With `group`, only that group captures, and what it holds has to follow from the match (or the pattern is a row of greedy characters and groups of them) |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `asString` of a `boolean`, `date`, `time` or `datetime` | `CASE`, and the parts `EXTRACT`ed and written with their zeros, so that no setting of the session (`DateStyle`, `TimeZone`) changes the text; a year outside 0001 to 9999, which PostgreSQL's dates reach, fails the statement |
 | `asString` of a `decimal` | the text of the value, `RTRIM(RTRIM(CAST(ROUND(x, 28) AS text), '0'), '.')` |
@@ -69,11 +71,12 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a range of a distance PostgreSQL cannot subtract from every date (its timestamps end in 4714 BC) and that is shorter than the calendar;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated (unless every row evaluates the same function elsewhere in the expression);
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
-- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
+- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
+- `extractRegex` and `replaceRegex` of a pattern whose match is neither always the longest nor always the shortest (`a?(?:ab)?`, `a+?b*`, `(?:|a)b?`), or with a group whose text PostgreSQL may choose otherwise (`(.*?)-(.*)`, `(?:(a)|b)+`), and every regular expression with a count above 255, that repeats a part that may be empty, or that holds another repetition of more than one character or alternatives other than plain characters with different first ones (`(?:a?)*`, `(?:b(?:a|ac)?){2}`, `(?:a|ab)+`: the regular expressions of .NET, which the interpreter uses, miss matches of such patterns), or too large for PostgreSQL: more than 500 characters with its counts written out, or more than eight of `^`, `$`, `\b` and `\B` (and fewer characters with one inside the pattern). A pattern is a literal or a parameter, so the same query may run in PostgreSQL for one value of a parameter and in memory for another;
 - `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 91 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 88 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
 
 ## Known gaps
 
@@ -85,7 +88,7 @@ Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, store
 
 - `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.8.0.0
 - `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.12.0
-- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use)
+- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use), and 15 or later for `extractRegex` (`REGEXP_SUBSTR`): on an older server a query with it fails (`function regexp_substr(text, ...) does not exist`), where it ran in memory before
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework
