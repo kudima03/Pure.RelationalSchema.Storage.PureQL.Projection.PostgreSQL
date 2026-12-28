@@ -13,20 +13,20 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, UnicodeText, Conversions, Numbers, Temporal):
+// Rewritten (Text, UnicodeText, Repetitions, Conversions, Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
 // - substring: SUBSTRING, in code points, and position with a start: STRPOS
 //   in the rest of the operand. PostgreSQL counts a position below 1 into the
 //   length; here it fails the statement, as a negative length does.
-// - trim, trimStart and trimEnd of removables of one code point each, literals
-//   or parameters: BTRIM, LTRIM and RTRIM of a set of characters.
+// - trim, trimStart and trimEnd of removables that are literals or parameters:
+//   BTRIM, LTRIM and RTRIM of a set of characters where they are of one code
+//   point each, REGEXP_REPLACE of a run of them otherwise (Removables).
 // - concatWith: the values that are not null, each after a separator, less
 //   the first separator.
-// - padStart and padEnd to a length that is a literal or a parameter, of 1000
-//   at most, with a fill that reads no row: a part of the padding, which is
-//   written in the statement.
+// - splitPart, repeat, padStart and padEnd: SPLIT_PART, REPEAT, LPAD and RPAD
+//   to the length of the operand at least, as they would cut it.
 // - upper, lower and foldCase: UPPER, LOWER and CASEFOLD in the collation of
 //   Unicode's full mappings (PostgreSQL 18); removeDiacritics: NORMALIZE, the
 //   nonspacing marks taken out, and NORMALIZE again (UnicodeText).
@@ -59,11 +59,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //
 // Left as they are, so they run in memory:
 // - the regular expressions: PostgreSQL's dialect is another; trim with a
-//   computed removable or one of several code points, which is no set of
-//   characters; splitPart, repeat, reverse,
-//   and padStart and padEnd to a computed length or with a computed fill:
-//   SPLIT_PART, REPEAT, REVERSE and LPAD have no shape the translator
-//   renders.
+//   computed removable, as which of them start with another is not known;
+//   reverse: REVERSE has no shape the translator renders.
 internal static class Functions
 {
     private static readonly Dictionary<
@@ -147,7 +144,7 @@ internal static class Functions
                 typeof(long),
                 typeof(string)
             )
-        ] = Text.PadStart,
+        ] = Repetitions.PadStart,
         [
             Key(
                 typeof(PureQLText),
@@ -156,7 +153,7 @@ internal static class Functions
                 typeof(long),
                 typeof(string)
             )
-        ] = Text.PadEnd,
+        ] = Repetitions.PadEnd,
         [
             Key(
                 typeof(PureQLText),
@@ -174,6 +171,23 @@ internal static class Functions
             UnicodeText.FoldCase,
         [Key(typeof(PureQLText), nameof(PureQLText.RemoveDiacritics), typeof(string))] =
             UnicodeText.RemoveDiacritics,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.SplitPart),
+                typeof(string),
+                typeof(string),
+                typeof(long)
+            )
+        ] = Repetitions.SplitPart,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.Repeat),
+                typeof(string),
+                typeof(long)
+            )
+        ] = Repetitions.Repeat,
         [
             Key(
                 typeof(PureQLConversions),
