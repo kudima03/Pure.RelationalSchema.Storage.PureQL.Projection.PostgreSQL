@@ -47,7 +47,7 @@ internal sealed class Rewriter : ExpressionVisitor
 
     public static Expression Rewritten(Expression tree)
     {
-        return new Rewriter().Visit(tree)!;
+        return new Rewriter().Visit(Decimals.Written(tree))!;
     }
 
     public override Expression? Visit(Expression? node)
@@ -63,13 +63,18 @@ internal sealed class Rewriter : ExpressionVisitor
     {
         return node.Value switch
         {
-            RewritingTable table => Visit(table.Origin.Expression)!,
+            RewritingTable table => Origin(table),
             StringComparer comparer
                 when ReferenceEquals(comparer, StringComparer.Ordinal)
                     && node.Type.IsInstanceOfType(PostgreSqlCollation.C) =>
                 Expression.Constant(PostgreSqlCollation.C, node.Type),
             _ => node,
         };
+    }
+
+    private Expression Origin(RewritingTable table)
+    {
+        return Visit(Decimals.Written(table.Origin.Expression))!;
     }
 
     // A table LINQ captured in a lambda is a field of the closure: the
@@ -90,7 +95,7 @@ internal sealed class Rewriter : ExpressionVisitor
     // filtered table, rewritten, is no value, and is converted.
     private Expression Captured(RewritingTable table, Type type)
     {
-        Expression origin = Visit(table.Origin.Expression)!;
+        Expression origin = Origin(table);
 
         return type.IsAssignableFrom(origin.Type) ? origin
             : origin is ConstantExpression ? Expression.Constant(table.Stored, type)

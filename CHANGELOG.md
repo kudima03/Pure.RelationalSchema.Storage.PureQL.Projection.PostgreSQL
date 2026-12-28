@@ -9,8 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `asString` of a `boolean`, a `date`, a `time`, a `datetime` and a `decimal`, and every reading of text (`asInteger`, `asDecimal`, `asBoolean`, `asDate`, `asTime`, `asDatetime`, `asUuid` and their `tryAs...`) run in PostgreSQL, with exactly the interpreter's result whatever the settings of the session. A text is cast only where it is the one spelling of its type's literal. The arithmetic a decimal's text is made of is computed again and rounded to 28 digits at every operation, as the specification does; where that cannot be done (a quotient a subquery computed, very deep arithmetic) the query still runs in memory.
+- `substring`, `position` with a start, `trim` / `trimStart` / `trimEnd` of removables of one code point each (literals or parameters), `concatWith`, and `padStart` / `padEnd` to a literal or parameter length up to 1000 run in PostgreSQL. A start below 1 or a negative length fails the statement, for the rows that compute it.
 - `week`, `weekYear`, `dateDiffMonths` and `datetimeDiffMonths` without a zone, and `timeFromParts`, run in PostgreSQL: every date and time function without a time zone now does.
 - `truncate`, `round` of an integer and `round` of a decimal half to even with `digits` computed by a row, and `truncate` and `round` of an integer with `digits` below the largest power of ten a value has (`-29` for a decimal, `-19` for `truncate` of an integer), run in PostgreSQL.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 124 are still refused and run in memory, where 148 were.
 
 ### Fixed
 

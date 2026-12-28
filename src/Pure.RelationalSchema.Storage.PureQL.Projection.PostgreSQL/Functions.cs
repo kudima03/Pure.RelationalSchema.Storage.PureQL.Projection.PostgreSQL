@@ -13,12 +13,27 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, Numbers, Dates and times):
+// Rewritten (Text, Conversions, Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
+// - substring: SUBSTRING, in code points, and position with a start: STRPOS
+//   in the rest of the operand. PostgreSQL counts a position below 1 into the
+//   length; here it fails the statement, as a negative length does.
+// - trim, trimStart and trimEnd of removables of one code point each, literals
+//   or parameters: BTRIM, LTRIM and RTRIM of a set of characters.
+// - concatWith: the values that are not null, each after a separator, less
+//   the first separator.
+// - padStart and padEnd to a length that is a literal or a parameter, of 1000
+//   at most, with a fill that reads no row: a part of the padding, which is
+//   written in the statement.
 // - asString of an integer and of a uuid: their text in PostgreSQL, which is
 //   the literal's spelling.
+// - asString of a boolean, a date, a time and a datetime: written from their
+//   parts, as a cast follows the session's settings. That of a decimal is
+//   rewritten before (Decimals), with the arithmetic of its operand.
+// - as... and tryAs... of a string: a cast where the text is the literal of the
+//   type in its one spelling (Spelling), as a cast accepts others too.
 // - modulo and integerDivide: PostgreSQL's numeric % is the exact remainder
 //   of the quotient truncated toward zero, and an exact multiple of the
 //   divisor divides exactly; bigint % -1 is 0.
@@ -38,14 +53,13 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - upper, lower, foldCase, removeDiacritics: PostgreSQL maps case by the
 //   collation of the database, not by Unicode's full mappings, and has no
 //   case folding or diacritics removal; the regular expressions: PostgreSQL's
-//   dialect is another; trim, substring, position with a start, splitPart,
-//   padStart, padEnd, repeat, reverse and concatWith: their PostgreSQL
-//   functions differ at the edges (sets of characters, negative positions,
-//   truncation, errors) or have no BCL shape the translator renders.
-// - asString of a decimal, a boolean, a date, a time or a datetime, which
-//   PostgreSQL writes otherwise (trailing zeros, its date style), and every
-//   reading of text (as..., tryAs...), whose casts accept spellings the
-//   specification rejects.
+//   dialect is another; trim with a computed removable or one of several
+//   code points, which is no set of characters; splitPart, repeat, reverse,
+//   and padStart and padEnd to a computed length or with a computed fill:
+//   SPLIT_PART, REPEAT, REVERSE and LPAD have no shape the translator
+//   renders.
+// - asString of a decimal whose digits are not the specification's and cannot
+//   be computed again (Decimals).
 // - powers, roots, logarithms and trigonometry, correctly rounded to 28
 //   digits in the specification and computed by PostgreSQL to fewer.
 // - the parts and periods of a zone (the first instant of a local time, the
@@ -71,6 +85,82 @@ internal static class Functions
         [
             Key(
                 typeof(PureQLText),
+                nameof(PureQLText.Position),
+                typeof(string),
+                typeof(string),
+                typeof(long)
+            )
+        ] = Text.PositionFrom,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.Substring),
+                typeof(string),
+                typeof(long)
+            )
+        ] = Text.Substring,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.Substring),
+                typeof(string),
+                typeof(long),
+                typeof(long)
+            )
+        ] = Text.Substring,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.Trim),
+                typeof(string),
+                typeof(string[])
+            )
+        ] = Text.Trimmed,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.TrimStart),
+                typeof(string),
+                typeof(string[])
+            )
+        ] = Text.Trimmed,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.TrimEnd),
+                typeof(string),
+                typeof(string[])
+            )
+        ] = Text.Trimmed,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.ConcatWith),
+                typeof(string),
+                typeof(string[])
+            )
+        ] = Text.ConcatWith,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.PadStart),
+                typeof(string),
+                typeof(long),
+                typeof(string)
+            )
+        ] = Text.PadStart,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.PadEnd),
+                typeof(string),
+                typeof(long),
+                typeof(string)
+            )
+        ] = Text.PadEnd,
+        [
+            Key(
+                typeof(PureQLText),
                 nameof(PureQLText.Replace),
                 typeof(string),
                 typeof(string),
@@ -91,6 +181,132 @@ internal static class Functions
                 typeof(Guid)
             )
         ] = Text.Written,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(bool)
+            )
+        ] = Conversions.Boolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(DateOnly)
+            )
+        ] = Conversions.Date,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(TimeOnly)
+            )
+        ] = Conversions.Time,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(DateTime)
+            )
+        ] = Conversions.Datetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsInteger),
+                typeof(string)
+            )
+        ] = Conversions.AsInteger,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsInteger),
+                typeof(string)
+            )
+        ] = Conversions.AsInteger,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDecimal),
+                typeof(string)
+            )
+        ] = Conversions.AsDecimal,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDecimal),
+                typeof(string)
+            )
+        ] = Conversions.AsDecimal,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsBoolean),
+                typeof(string)
+            )
+        ] = Conversions.AsBoolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsBoolean),
+                typeof(string)
+            )
+        ] = Conversions.AsBoolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDate),
+                typeof(string)
+            )
+        ] = Conversions.AsDate,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDate),
+                typeof(string)
+            )
+        ] = Conversions.AsDate,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsTime),
+                typeof(string)
+            )
+        ] = Conversions.AsTime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsTime),
+                typeof(string)
+            )
+        ] = Conversions.AsTime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDatetime),
+                typeof(string)
+            )
+        ] = Conversions.AsDatetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDatetime),
+                typeof(string)
+            )
+        ] = Conversions.AsDatetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsUuid),
+                typeof(string)
+            )
+        ] = Conversions.AsUuid,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsUuid),
+                typeof(string)
+            )
+        ] = Conversions.AsUuid,
         [Key(typeof(PureQLMath), nameof(PureQLMath.Modulo), typeof(long), typeof(long))] =
             Numbers.Modulo,
         [

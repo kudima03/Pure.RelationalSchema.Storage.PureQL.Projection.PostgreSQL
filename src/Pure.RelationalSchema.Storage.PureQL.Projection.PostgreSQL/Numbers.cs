@@ -53,17 +53,22 @@ internal static class Numbers
             : Rounded(value, Bounded(digits, value.Type), mode);
     }
 
-    // Math.Round(value, places, mode), as the interpreter writes the round of
-    // a decimal, with places a row computes, 0 to 28. The translator refuses
-    // them for half to even, and writes ROUND(value, places) for half away
-    // from zero, whose zeros up to the last place may be more digits than a
-    // decimal is read with.
+    // Math.Round(value, (int)digits, mode), as the interpreter writes the round
+    // of a decimal, with 64-bit digits a row computes, 0 to 28. The translator
+    // refuses them for half to even, and writes ROUND(value, digits) for half
+    // away from zero, whose zeros up to the last place may be more digits than
+    // a decimal is read with. Places that are an int of their own are those of
+    // a rounding Decimals has written, which is that ROUND: scaled, it would
+    // repeat them and the value they are of many times over.
     public static Expression? RoundToPlaces(MethodCallExpression call)
     {
         Expression places = Expression.Convert(call.Arguments[1], typeof(long));
 
         return
-            Closed.Is(places)
+            call.Arguments[1]
+                is not UnaryExpression { NodeType: ExpressionType.Convert } digits
+            || digits.Operand.Type != typeof(long)
+            || Closed.Is(places)
             || !Closed.TryValue(call.Arguments[2], out MidpointRounding mode)
             || mode is not (MidpointRounding.AwayFromZero or MidpointRounding.ToEven)
             ? null

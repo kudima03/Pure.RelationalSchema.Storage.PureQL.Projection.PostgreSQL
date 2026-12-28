@@ -431,24 +431,6 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         FunctionThatFailsInMemoryFailsInPostgreSql(expression);
     }
 
-    public static TheoryData<string> Kept =>
-        [
-            Op(
-                "position",
-                "integer",
-                ("operand", Field("label")),
-                ("pattern", Text("a")),
-                ("start", Literal("integer", "2"))
-            ),
-        ];
-
-    [Theory]
-    [MemberData(nameof(Kept))]
-    public void FunctionPostgreSqlCannotTakeRunsInMemory(string expression)
-    {
-        _ = Translation.Refused(_database, Valued(expression));
-    }
-
     public static TheoryData<string, long> DigitsParameters =>
         new()
         {

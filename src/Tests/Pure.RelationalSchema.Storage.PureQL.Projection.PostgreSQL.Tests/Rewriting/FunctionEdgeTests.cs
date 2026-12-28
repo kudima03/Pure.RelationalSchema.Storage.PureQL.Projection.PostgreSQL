@@ -9,8 +9,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // values, modes PostgreSQL has no form of, and functions in each other.
 public sealed class FunctionEdgeTests
 {
-    private static readonly string[] Removables = [" "];
-
     private static readonly Holder Bound = new() { Digits = 2, Missing = null };
 
     public static TheoryData<Expression<Func<Values, object>>, string> Rewritten =>
@@ -294,13 +292,7 @@ public sealed class FunctionEdgeTests
             v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.ToZero),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToZero),
             v => Math.Round(v.Decimal, 3, MidpointRounding.ToEven),
-            v => PureQLText.Position(v.Text, v.Other, 1L),
-            v => PureQLConversions.AsString(v.Time),
-            v => PureQLConversions.AsString(v.Instant),
-            v => PureQLConversions.AsUuid(v.Text),
-            v => (object?)PureQLConversions.TryAsInteger(v.Text) ?? 0L,
-            v => PureQLText.TrimStart(v.Text, Removables),
-            v => PureQLText.PadEnd(v.Text, 5L, "0"),
+            v => Math.Round(v.Decimal, v.Text.Length, MidpointRounding.AwayFromZero),
         ];
 
     [Theory]

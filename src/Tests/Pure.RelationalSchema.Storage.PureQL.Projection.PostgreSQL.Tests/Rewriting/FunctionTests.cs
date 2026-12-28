@@ -8,8 +8,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // are.
 public sealed class FunctionTests
 {
-    private static readonly string[] Removables = [" "];
-
     private static readonly Holder Bound = new()
     {
         Digits = 2,
@@ -184,20 +182,13 @@ public sealed class FunctionTests
             v => PureQLText.Lower(v.Text),
             v => PureQLText.FoldCase(v.Text),
             v => PureQLText.RemoveDiacritics(v.Text),
-            v => PureQLText.Trim(v.Text, Removables),
-            v => PureQLText.Substring(v.Text, 2L, 3L),
-            v => PureQLText.Position(v.Text, v.Other, 2L),
             v => PureQLText.SplitPart(v.Text, ",", 2L),
-            v => PureQLText.PadStart(v.Text, 5L, "0"),
             v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.ConcatWith(",", new[] { v.Text, v.Other }),
             v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(v.Decimal),
-            v => PureQLConversions.AsString(v.Date),
             v => PureQLConversions.AsString(true),
-            v => PureQLConversions.AsInteger(v.Text),
-            v => (object?)PureQLConversions.TryAsDecimal(v.Text) ?? 0m,
+            v => PureQLConversions.AsInteger("5"),
             v => PureQLMath.Power(v.Decimal, 2m),
             v => PureQLMath.Sqrt(v.Decimal),
             v => PureQLMath.Sin(v.Decimal),
