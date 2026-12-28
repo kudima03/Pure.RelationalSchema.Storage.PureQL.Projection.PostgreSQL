@@ -13,7 +13,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, UnicodeText, Repetitions, Conversions, Numbers, Temporal):
+// Rewritten (Text, UnicodeText, Repetitions, RegularExpressions, Conversions,
+// Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
@@ -30,6 +31,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - upper, lower and foldCase: UPPER, LOWER and CASEFOLD in the collation of
 //   Unicode's full mappings (PostgreSQL 18); removeDiacritics: NORMALIZE, the
 //   nonspacing marks taken out, and NORMALIZE again (UnicodeText).
+// - matchesRegex, extractRegex and replaceRegex: PostgreSQL's operators of a
+//   pattern written in its own dialect, for the patterns that find the same
+//   there (RegularExpressions, RegexMatches).
 // - asString of an integer and of a uuid: their text in PostgreSQL, which is
 //   the literal's spelling.
 // - asString of a boolean, a date, a time and a datetime: written from their
@@ -58,9 +62,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // The functions of a time zone are Zones' and LocalMonths'.
 //
 // Left as they are, so they run in memory:
-// - the regular expressions: PostgreSQL's dialect is another; trim with a
-//   computed removable, as which of them start with another is not known;
-//   reverse: REVERSE has no shape the translator renders.
+// - a pattern of a regular expression whose match PostgreSQL chooses
+//   otherwise, or cannot read; trim with a computed removable, as which of
+//   them start with another is not known; reverse: REVERSE has no shape the
+//   translator renders.
 internal static class Functions
 {
     private static readonly Dictionary<
@@ -188,6 +193,40 @@ internal static class Functions
                 typeof(long)
             )
         ] = Repetitions.Repeat,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.MatchesRegex),
+                typeof(string),
+                typeof(string)
+            )
+        ] = RegularExpressions.Matches,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.ExtractRegex),
+                typeof(string),
+                typeof(string)
+            )
+        ] = RegularExpressions.Extract,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.ExtractRegex),
+                typeof(string),
+                typeof(string),
+                typeof(long)
+            )
+        ] = RegularExpressions.Extract,
+        [
+            Key(
+                typeof(PureQLText),
+                nameof(PureQLText.ReplaceRegex),
+                typeof(string),
+                typeof(string),
+                typeof(string)
+            )
+        ] = RegularExpressions.Replace,
         [
             Key(
                 typeof(PureQLConversions),

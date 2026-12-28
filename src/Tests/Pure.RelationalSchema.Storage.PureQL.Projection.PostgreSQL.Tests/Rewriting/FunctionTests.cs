@@ -228,7 +228,6 @@ public sealed class FunctionTests
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(true),
             v => PureQLConversions.AsInteger("5"),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToEven),

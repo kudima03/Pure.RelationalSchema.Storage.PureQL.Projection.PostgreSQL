@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Linq.Expressions.Translation.PostgreSql;
 using Pure.Primitives.Abstractions.String;
 using Pure.RelationalSchema.Abstractions.Column;
 using Pure.RelationalSchema.Storage.Abstractions;
@@ -9,9 +10,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // of a row's values (also of another row of the window, and of a stored
 // cell, which PostgreSQL reads as its column), constants, comparisons,
 // conditions, tuples, conversions that keep every value, the mappings of
-// UnicodeText, which every text has, and LINQ's own operators (whose lambdas
-// are visited in their turn). Arithmetic overflows and divides by zero, and
-// a function may refuse its argument.
+// UnicodeText, which every text has, the regular expressions, whose patterns
+// are known here (RegularExpressions, Removables), and LINQ's own operators
+// (whose lambdas are visited in their turn). Arithmetic overflows and divides
+// by zero, and a function may refuse its argument.
 internal sealed class Fallible : ExpressionVisitor
 {
     private bool _found;
@@ -38,6 +40,7 @@ internal sealed class Fallible : ExpressionVisitor
             ),
             MethodCallExpression call => call.Method.DeclaringType == typeof(Enumerable)
                 || call.Method.DeclaringType == typeof(Queryable)
+                || call.Method.DeclaringType == typeof(PostgreSqlRegex)
                 || call.Object?.Type.Name == typeof(PureQLWindow<>).Name
                 || call.Method.Name
                     is nameof(IComparer<>.Compare)

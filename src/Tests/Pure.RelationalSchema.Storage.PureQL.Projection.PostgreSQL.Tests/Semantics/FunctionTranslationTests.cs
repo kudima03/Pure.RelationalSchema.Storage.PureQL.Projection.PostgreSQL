@@ -315,16 +315,7 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    public static TheoryData<string> Kept =>
-        [
-            Op(
-                "matchesRegex",
-                "boolean",
-                false,
-                ("operand", Field("label")),
-                ("pattern", Text("a+"))
-            ),
-        ];
+    public static TheoryData<string> Kept => [Unary("reverse", "string", false, "label")];
 
     [Theory]
     [MemberData(nameof(Kept))]

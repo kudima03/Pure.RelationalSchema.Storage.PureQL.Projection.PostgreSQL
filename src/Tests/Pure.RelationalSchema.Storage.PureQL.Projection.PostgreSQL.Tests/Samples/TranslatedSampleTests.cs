@@ -41,8 +41,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     // removed from it.
     internal static readonly HashSet<string> Refused =
     [
-        "CodesMatchedByRegexQuery",
-        "ConstantOperandsNeverNullableQuery",
         "ContextsOfRecursiveStepsQuery",
         "CountDistinctOverWindowsQuery",
         "DeclaredOperatorTypesInGroupsQuery",
@@ -52,20 +50,12 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "EveryOperatorSignatureInAPlainSelectQuery",
         "EveryOperatorSignatureInATotalQuery",
         "FixedWidthReportLinesQuery",
-        "FoldCaseQuery",
         "HierarchyWalkWithAggregatedStepsQuery",
-        "NormalizeCornersQuery",
-        "NullableOperandsByRoleQuery",
         "PaddingAndJoiningCornersQuery",
         "PaddingAndJoiningInATotalQuery",
         "PaddingAndJoiningQuery",
         "PathCountsPerDepthQuery",
-        "RegularExpressionDialectQuery",
-        "RegularExpressionsInATotalQuery",
-        "RegularExpressionsQuery",
-        "RemoveDiacriticsCornersQuery",
         "StreaksAndFirstValuesQuery",
-        "UsersPerEmailDomainByRegexQuery",
     ];
 
     public static TheoryData<string> SamplesWithResult =>
