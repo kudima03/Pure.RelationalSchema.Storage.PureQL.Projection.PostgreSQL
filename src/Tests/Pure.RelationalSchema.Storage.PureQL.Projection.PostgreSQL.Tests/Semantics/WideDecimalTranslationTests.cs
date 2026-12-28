@@ -90,6 +90,216 @@ public sealed class WideDecimalTranslationTests(ConversionDatabase database)
         return $$"""{"operator": "{{name}}", "type": {{Type("decimal")}}, "over": {"orderBy": [{"expression": {{Field(key)}} }]} }""";
     }
 
+    private static string Few { get; } =
+        $$"""{"orderBy": [{"expression": {{Id}} }], "frame": {"preceding": 4} }""";
+
+    // Decimals of up to 28 digits read from a text (Amounts), of different
+    // places in every row, and a statistic of the readings.
+    [Theory]
+    [InlineData("add")]
+    [InlineData("subtract")]
+    [InlineData("multiply")]
+    public void ArithmeticOverDecimalsOfTextsIsRounded(string operation)
+    {
+        _ = Translation.Translated(
+            _database,
+            OfAmounts(Arithmetic(operation, Amount("left"), Amount("right")))
+        );
+        _ = Translation.Translated(
+            _database,
+            OfAmounts(
+                Arithmetic(
+                    operation,
+                    Arithmetic("subtract", Amount("left"), Dec("0.1")),
+                    Amount("right")
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void SumOfDecimalsOfTextsIsRounded()
+    {
+        string group = Operands("modulo", AmountId, Integer("97"));
+        string partition = $$"""{"partitionBy": [{{group}}]}""";
+        string frame =
+            $$"""{"partitionBy": [{{group}}], "orderBy": [{"expression": {{AmountId}} }], "frame": {"preceding": 3} }""";
+        string sum = Aggregate("sum", Amount("left"));
+
+        foreach (string window in new[] { partition, frame })
+        {
+            string over = Aggregate("sum", Amount("left"), window);
+            _ = Translation.Translated(_database, OfAmounts(over));
+            _ = Translation.Translated(
+                _database,
+                OfAmounts(Arithmetic("multiply", over, Dec("0.7")))
+            );
+        }
+
+        _ = Translation.Translated(_database, Grouped("a.amounts", group, sum));
+        _ = Translation.Translated(
+            _database,
+            Grouped("a.amounts", group, Arithmetic("subtract", sum, Dec("0.1")))
+        );
+        _ = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "a.amounts"},
+                  "where": {{Operands("lessThan", AmountId, Integer("15"), "boolean")}},
+                  "aggregate": [{"alias": "value", "expression": {{sum}} }]
+                }
+                """
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("variancePopulation")]
+    [InlineData("covariancePopulation")]
+    public void ArithmeticOverAStatisticIsRounded(string statistic)
+    {
+        string selector = Arithmetic("multiply", Id, Dec("1.1"));
+        string value =
+            statistic == "variancePopulation"
+                ? Aggregate(statistic, selector)
+                : $$"""{"operator": "{{statistic}}", "type": {{Type("decimal")}}, "left": {{selector}}, "right": {{Id}} }""";
+
+        foreach (string operand in new[] { Dec("100"), Aggregate("sum", selector) })
+        {
+            _ = Translation.Translated(
+                _database,
+                Grouped(Arithmetic("add", value, operand))
+            );
+            _ = Translation.Translated(
+                _database,
+                Grouped(Arithmetic("multiply", value, operand))
+            );
+        }
+    }
+
+    // The sum of the values a subquery computed, over its rows.
+    [Fact]
+    public void SumOfStatisticsOfASubqueryIsRounded()
+    {
+        string over =
+            $$"""{"orderBy": [{"expression": {{Id}} }], "frame": {"preceding": 2} }""";
+        string inner =
+            $$"""{"orderBy": [{"expression": {{Inner("id")}} }], "frame": {"preceding": 3} }""";
+
+        _ = Translation.Translated(
+            _database,
+            Over(
+                Aggregate("variancePopulation", Id, over),
+                Aggregate("sum", Inner("value"), inner)
+            )
+        );
+    }
+
+    // What repeats a text of a decimal too often to be rounded in a statement.
+    [Fact]
+    public void ArithmeticOverADecimalOfAWrittenTextRunsInMemory()
+    {
+        string value = Parsed(Third);
+
+        _ = Translation.Refused(_database, Valued(Arithmetic("multiply", value, value)));
+        _ = Translation.Refused(_database, Valued(Aggregate("sum", value, Few)));
+        _ = Translation.Refused(_database, Grouped(Aggregate("sum", value)));
+    }
+
+    // The rows of a recursion come from the rows before them, so its columns are
+    // not followed to what computes them.
+    [Fact]
+    public void ArithmeticOverARecursionOfTextsRunsInMemory()
+    {
+        string field =
+            $$"""{"source": "walk", "field": "value", "type": {{Type("decimal")}} }""";
+        string depth =
+            $$"""{"source": "walk", "field": "depth", "type": {{Type("integer")}} }""";
+
+        _ = Translation.Refused(
+            _database,
+            Query(
+                $$"""
+                {
+                  "subqueries": [{"name": "walk", "recursive": {
+                    "seed": {
+                      "from": {"entity": "a.amounts"},
+                      "where": {{Operands(
+                    "lessThan",
+                    AmountId,
+                    Integer("10"),
+                    "boolean"
+                )}},
+                      "select": [
+                        {"alias": "depth", "expression": {{Integer("0")}} },
+                        {"alias": "value", "expression": {{Amount("left")}} }
+                      ]
+                    },
+                    "next": {
+                      "from": {"subquery": "walk"},
+                      "where": {{Operands("lessThan", depth, Integer("2"), "boolean")}},
+                      "select": [
+                        {"alias": "depth", "expression": {"operator": "add", "type": {{Type(
+                    "integer"
+                )}}, "values": [{{depth}}, {{Integer("1")}}]} },
+                        {"alias": "value", "expression": {{Arithmetic(
+                    "multiply",
+                    field,
+                    Dec("0.3333333333333333333333333333")
+                )}} }
+                      ]
+                    },
+                    "maxDepth": 3
+                  } }],
+                  "from": {"subquery": "walk"},
+                  "select": [{"alias": "value", "expression": {{field}} }],
+                  "orderBy": [{"expression": {{field}} }]
+                }
+                """
+            )
+        );
+    }
+
+    private static string AmountId { get; } =
+        $$"""{"source": "a.amounts", "field": "id", "type": {{Type("integer")}} }""";
+
+    private static string Amount(string field)
+    {
+        return Unary(
+            "asDecimal",
+            "decimal",
+            $$"""{"source": "a.amounts", "field": "{{field}}", "type": {{Type("string")}} }"""
+        );
+    }
+
+    private static string Operands(
+        string name,
+        string left,
+        string right,
+        string type = "integer"
+    )
+    {
+        return $$"""{"operator": "{{name}}", "type": {{Type(type)}}, "left": {{left}}, "right": {{right}} }""";
+    }
+
+    private static PureQLQuery OfAmounts(string value)
+    {
+        return Query(
+            $$"""
+            {
+              "from": {"entity": "a.amounts"},
+              "select": [
+                {"alias": "id", "expression": {{AmountId}} },
+                {"alias": "value", "expression": {{value}} }
+              ],
+              "orderBy": [{"column": "id"}]
+            }
+            """
+        );
+    }
+
     // The text of a decimal reads its operand several times, and asDecimal its
     // text again for every rule of its spelling: a text of a decimal read from a
     // text would be read thousands of times, which took PostgreSQL longer than

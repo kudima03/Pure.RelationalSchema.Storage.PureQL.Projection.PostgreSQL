@@ -57,6 +57,9 @@ internal sealed class Decimals : ExpressionVisitor
     // the tree did not hold.
     private List<Expression> _aggregates = [];
 
+    // Whether what is being computed is arithmetic, and no text.
+    private bool _fitting;
+
     private Decimals(Expression tree)
     {
         _origins = Origins.In(tree);
@@ -64,11 +67,14 @@ internal sealed class Decimals : ExpressionVisitor
     }
 
     // How PostgreSQL's value of an expression stands to the specification's: the
-    // same, exact and to be rounded once, or neither.
+    // same, exact and to be rounded once, a statistic or the average of a window,
+    // rounded once from values PostgreSQL may hold exactly, or neither.
+    // Arithmetic takes the third as it is; a text does not.
     private enum Digits
     {
         Same,
         Exact,
+        Given,
         Other,
     }
 
@@ -190,7 +196,9 @@ internal sealed class Decimals : ExpressionVisitor
 
         int read = _aggregates.Count;
 
+        _fitting = true;
         Computation? computed = Computed(visited);
+        _fitting = false;
 
         if (computed is not { Copies: <= MaxCopies } rounded)
         {
@@ -358,8 +366,9 @@ internal sealed class Decimals : ExpressionVisitor
     {
         Digits digits = Grade(value);
 
-        return digits == Digits.Other ? null
-            : digits == Digits.Exact ? Rounded(new Computation(Required(value), 1))
+        return digits == Digits.Other || (digits == Digits.Given && !_fitting) ? null
+            : digits != Digits.Same && !_origins.Of(value).All(IsGiven)
+                ? Rounded(new Computation(Required(value), 1))
             : _origins.Of(value).Any(IsCell) ? Cell(value)
             : new Computation(Required(value), Math.Max(1, Repeated.In(value, _written)));
     }
@@ -612,6 +621,12 @@ internal sealed class Decimals : ExpressionVisitor
             } operation => Exactly(Grade(operation.Left), Grade(operation.Right)),
             MethodCallExpression call when IsSum(call) => Exactly(Terms(call)),
             MethodCallExpression call when IsElement(call) => Terms(call),
+            MethodCallExpression call when IsGiven(call) => Given(
+                (Widths.IsStatistic(call) ? call.Arguments[0] : call)
+                    is MethodCallExpression { Arguments.Count: 2 } rows
+                    ? rows.Arguments[1]
+                    : null
+            ),
             MethodCallExpression call when IsRounding(call) => Grade(call.Arguments[0])
             == Digits.Same
                 ? Digits.Same
@@ -625,6 +640,19 @@ internal sealed class Decimals : ExpressionVisitor
                 : Digits.Other,
             _ => Digits.Other,
         };
+    }
+
+    // The values a statistic, rows.Select(row => value or (value, value)), or
+    // an average of a window reads are not computed otherwise.
+    private Digits Given(Expression? values)
+    {
+        return
+            Origins.Lambda(values ?? Expression.Empty())?.Body is Expression value
+            && (value is NewExpression pair ? pair.Arguments : [value]).All(operand =>
+                Grade(operand) != Digits.Other
+            )
+            ? Digits.Given
+            : Digits.Other;
     }
 
     private Digits Terms(MethodCallExpression call)
@@ -642,8 +670,10 @@ internal sealed class Decimals : ExpressionVisitor
 
     private static Digits Exactly(params Digits[] operands)
     {
-        return operands.All(operand => operand == Digits.Same)
-            ? Digits.Exact
+        Digits largest = operands.Max();
+
+        return largest == Digits.Same ? Digits.Exact
+            : largest is Digits.Given ? Digits.Given
             : Digits.Other;
     }
 
@@ -758,6 +788,22 @@ internal sealed class Decimals : ExpressionVisitor
         return call.Method.Name == nameof(Queryable.Average)
             && call.Type != typeof(double)
             && IsLinq(call);
+    }
+
+    // What is written as one quotient rounded once: a statistic (Statistics), and
+    // the average of a window's rows (Means).
+    private static bool IsGiven(Expression value)
+    {
+        return value is MethodCallExpression call
+            && (
+                Widths.IsStatistic(call)
+                || (
+                    IsAverage(call)
+                    && call.Arguments[0] is MemberExpression rows
+                    && rows.Member.Name == nameof(PureQLWindow<>.Rows)
+                    && rows.Member.DeclaringType?.Name == typeof(PureQLWindow<>).Name
+                )
+            );
     }
 
     // The aggregates that give the value of a row.

@@ -3,13 +3,30 @@ using System.Linq.Expressions;
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
 // Which decimals of the interpreter's tree this package has PostgreSQL compute
-// to all of their 28 digits: the ratio of a ranking function. PostgreSQL's
-// numeric keeps every digit of a sum, a difference or a product of one, more
-// than a System.Decimal is read with, so that arithmetic has to be rounded where
-// it is computed (Decimals). A value is followed through the operations that
-// keep its digits and the columns of the queries below (Origins).
+// to all of their 28 digits: a text read as a decimal, a statistic, and the
+// ratio of a ranking function. PostgreSQL's numeric keeps every digit of a sum,
+// a difference or a product of one, more than a System.Decimal is read with, so
+// that arithmetic has to be rounded where it is computed (Decimals). A value is
+// followed through the operations that keep its digits and the columns of the
+// queries below (Origins).
+//
+// The arithmetic of any other decimal is the translator's own rendering: a
+// stored cell has 17 digits at most, and a quotient and an average, and what is
+// computed from one, are rounded to the places of a System.Decimal.
 internal sealed class Widths(Origins origins, Expression tree)
 {
+    // The statistics that are one quotient of exact sums (Statistics).
+    private static readonly HashSet<string> Statistics =
+    [
+        nameof(PureQLAggregates.VariancePopulation),
+        nameof(PureQLAggregates.VarianceSample),
+        nameof(PureQLAggregates.CovariancePopulation),
+        nameof(PureQLAggregates.CovarianceSample),
+        nameof(PureQLAggregates.RegressionSlope),
+        nameof(PureQLAggregates.RegressionIntercept),
+        nameof(PureQLAggregates.RegressionRSquared),
+    ];
+
     private readonly Origins _origins = origins;
 
     // The rows of a recursion come from the rows before them, which are not
@@ -30,6 +47,12 @@ internal sealed class Widths(Origins origins, Expression tree)
         }
 
         return wide;
+    }
+
+    public static bool IsStatistic(MethodCallExpression call)
+    {
+        return call.Method.DeclaringType == typeof(PureQLAggregates)
+            && Statistics.Contains(call.Method.Name);
     }
 
     private bool Origin(Expression value)
@@ -68,9 +91,11 @@ internal sealed class Widths(Origins origins, Expression tree)
         return name switch
         {
             nameof(PureQLWindow<>.PercentRank)
-            or nameof(PureQLWindow<>.CumulativeDistribution) => true,
+            or nameof(PureQLWindow<>.CumulativeDistribution)
+            or nameof(PureQLConversions.AsDecimal)
+            or nameof(PureQLConversions.TryAsDecimal) => true,
             nameof(Queryable.Average) or nameof(decimal.Parse) => false,
-            _ => null,
+            _ => Statistics.Contains(name) ? true : null,
         };
     }
 
