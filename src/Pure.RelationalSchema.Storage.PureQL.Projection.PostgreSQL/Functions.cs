@@ -29,7 +29,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - splitPart, repeat, padStart and padEnd: SPLIT_PART, REPEAT, LPAD and RPAD
 //   to the length of the operand at least, as they would cut it.
 // - upper, lower and foldCase: UPPER, LOWER and CASEFOLD in the collation of
-//   Unicode's full mappings (PostgreSQL 18); removeDiacritics: NORMALIZE, the
+//   Unicode's full mappings; removeDiacritics: NORMALIZE, the
 //   nonspacing marks taken out, and NORMALIZE again (UnicodeText).
 // - matchesRegex, extractRegex and replaceRegex: PostgreSQL's operators of a
 //   pattern written in its own dialect, for the patterns that find the same
