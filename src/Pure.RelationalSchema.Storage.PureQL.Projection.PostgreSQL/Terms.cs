@@ -9,6 +9,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // whenever one leaves it, so a value rounded in place is computed several times
 // for every row.
 //
+// So is a decimal a statistic sorts, which goes into the array of every frame that
+// holds its row: one read from a cell of double precision is computed too (Cells).
+//
 // A value is computed for every row before the window: a frame holds its current
 // row, so an aggregate without a predicate reads the value of every row too.
 internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
@@ -16,6 +19,9 @@ internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
     private const string Growing = "UNBOUNDED PRECEDING";
 
     private readonly List<(ParameterExpression Name, Expression Value)> _values = [];
+
+    // Whether the values being visited are those a statistic sorts (OrderStatistic).
+    private bool _sorted;
 
     public IReadOnlyList<(ParameterExpression Name, Expression Value)> Values => _values;
 
@@ -28,6 +34,14 @@ internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
+        if (OrderStatistic.Of(node) is not null)
+        {
+            _sorted = true;
+            Expression statistic = base.VisitMethodCall(node);
+            _sorted = false;
+            return statistic;
+        }
+
         return
             node.Method.DeclaringType == typeof(Enumerable)
             && node.Arguments.Count == 2
@@ -35,7 +49,7 @@ internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
             && node.Arguments[^1] is LambdaExpression { Parameters.Count: 1 } selector
             && selector.Parameters[0] is ParameterExpression one
             && one.Type == row.Type
-            && Rounding.IsIn(selector.Body)
+            && IsComputed(selector.Body)
             ? node.Update(
                 null,
                 [
@@ -54,7 +68,7 @@ internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
             return tuple.Update(tuple.Arguments.Select(item => Named(item, one)));
         }
 
-        if (!Rounding.IsIn(term))
+        if (!IsComputed(term))
         {
             return term;
         }
@@ -71,6 +85,11 @@ internal sealed class Terms(ParameterExpression row) : ExpressionVisitor
         }
 
         return name;
+    }
+
+    private bool IsComputed(Expression value)
+    {
+        return Rounding.IsIn(value) || (_sorted && value.Type == typeof(decimal?));
     }
 
     private sealed class Rounding : ExpressionVisitor

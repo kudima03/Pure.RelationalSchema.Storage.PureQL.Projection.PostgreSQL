@@ -13,7 +13,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, Repetitions, Conversions, Numbers, Temporal):
+// Rewritten (Text, UnicodeText, Repetitions, Conversions, Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
@@ -27,6 +27,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   the first separator.
 // - splitPart, repeat, padStart and padEnd: SPLIT_PART, REPEAT, LPAD and RPAD
 //   to the length of the operand at least, as they would cut it.
+// - upper, lower and foldCase: UPPER, LOWER and CASEFOLD in the collation of
+//   Unicode's full mappings (PostgreSQL 18); removeDiacritics: NORMALIZE, the
+//   nonspacing marks taken out, and NORMALIZE again (UnicodeText).
 // - asString of an integer and of a uuid: their text in PostgreSQL, which is
 //   the literal's spelling.
 // - asString of a boolean, a date, a time and a datetime: written from their
@@ -52,16 +55,12 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   the other date and time arithmetic without a zone are .NET's own members
 //   in the interpreter's tree.
 //
+// The functions of a time zone are Zones' and LocalMonths'.
+//
 // Left as they are, so they run in memory:
-// - upper, lower, foldCase, removeDiacritics: PostgreSQL maps case by the
-//   collation of the database, not by Unicode's full mappings, and has no
-//   case folding or diacritics removal; the regular expressions: PostgreSQL's
-//   dialect is another; trim with a computed removable, as which of them
-//   start with another is not known; reverse: REVERSE has no shape the
-//   translator renders.
-// - the parts and periods of a zone (the first instant of a local time, the
-//   zone database), and the months between, the month arithmetic and the
-//   datetime from parts of a zone.
+// - the regular expressions: PostgreSQL's dialect is another; trim with a
+//   computed removable, as which of them start with another is not known;
+//   reverse: REVERSE has no shape the translator renders.
 internal static class Functions
 {
     private static readonly Dictionary<
@@ -164,6 +163,14 @@ internal static class Functions
                 typeof(string)
             )
         ] = Text.Replace,
+        [Key(typeof(PureQLText), nameof(PureQLText.Upper), typeof(string))] =
+            UnicodeText.Upper,
+        [Key(typeof(PureQLText), nameof(PureQLText.Lower), typeof(string))] =
+            UnicodeText.Lower,
+        [Key(typeof(PureQLText), nameof(PureQLText.FoldCase), typeof(string))] =
+            UnicodeText.FoldCase,
+        [Key(typeof(PureQLText), nameof(PureQLText.RemoveDiacritics), typeof(string))] =
+            UnicodeText.RemoveDiacritics,
         [
             Key(
                 typeof(PureQLText),

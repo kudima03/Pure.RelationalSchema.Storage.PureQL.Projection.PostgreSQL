@@ -214,6 +214,7 @@ internal sealed class Rewriter : ExpressionVisitor
             : Windows.Rewritten(call)
                 ?? Recursion.Rewritten(call)
                 ?? Functions.Rewritten(call)
+                ?? Zones.Rewritten(call)
                 ?? call;
     }
 }

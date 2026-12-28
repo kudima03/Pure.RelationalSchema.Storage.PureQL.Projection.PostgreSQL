@@ -32,8 +32,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // sums and the quotient of what was read cannot fail where the statistic is
 // not read: a quotient is computed in the CASE that reads it.
 //
-// Left as they are, so that the query runs in memory: median, the percentiles
-// and mode, which need the values in their order.
+// median, the percentiles and mode need the values in their order: they are read by
+// position from the sorted values of the same rows (OrderStatistic), over a window
+// from an array of its frame (FrameValues).
 internal sealed class Statistics : ExpressionVisitor
 {
     private static readonly Dictionary<string, Func<Moments, Expression>> All = new()
@@ -55,18 +56,30 @@ internal sealed class Statistics : ExpressionVisitor
     // The selector being written in two, or none.
     private Named? _named;
 
+    // The statistics of the sorted values of the frame that selector reads, where it
+    // is that of a window.
+    private FrameValues? _frame;
+
     private static ConstantExpression One { get; } = Expression.Constant(1);
 
-    private Statistics() { }
+    // Whether the tree adds to dates, so that one may be beyond the calendar.
+    private readonly bool _moves;
+
+    private Statistics(bool moves)
+    {
+        _moves = moves;
+    }
 
     public static Expression Rewritten(Expression tree)
     {
-        return Found.In(tree) ? new Statistics().Visit(tree) : tree;
+        return Found.In(tree) ? new Statistics(Moved.In(tree)).Visit(tree) : tree;
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        return IsStatistic(node)
+        return OrderStatistic.Of(node) is OrderStatistic order
+                ? Ordered(node, order, Visit(node.Arguments[0]))
+            : IsStatistic(node)
                 ? Quotient(All[node.Method.Name], Visit(node.Arguments[0]))
             : IsProjection(node) && Projected(node) is Expression projected ? projected
             : base.VisitMethodCall(node);
@@ -135,8 +148,11 @@ internal sealed class Statistics : ExpressionVisitor
         }
 
         Named? outer = _named;
+        FrameValues? around = _frame;
         Named named = new(lambdas[0].Parameters);
+        FrameValues? frame = window ? new(named, node, lambdas[0].Parameters) : null;
         _named = named;
+        _frame = frame;
         IReadOnlyList<Expression> bodies =
         [
             .. lambdas
@@ -153,6 +169,12 @@ internal sealed class Statistics : ExpressionVisitor
                 .Select(Visit)!,
         ];
         _named = outer;
+        _frame = around;
+
+        if (frame?.IsEmpty == false)
+        {
+            return frame.Rows(Visit(node.Arguments[0]), bodies[0]);
+        }
 
         if (
             named.IsEmpty
@@ -209,6 +231,32 @@ internal sealed class Statistics : ExpressionVisitor
     {
         return node.Method.DeclaringType == typeof(PureQLAggregates)
             && All.ContainsKey(node.Method.Name);
+    }
+
+    // A statistic of the sorted values: of all rows, of the frame of a window
+    // (FrameValues), or of a group, whose values are read by position, each once. One
+    // of a frame that is not written in steps stays as it is.
+    private Expression Ordered(
+        MethodCallExpression node,
+        OrderStatistic statistic,
+        Expression rows
+    )
+    {
+        Expression values = _moves ? OrderStatistic.InCalendar(rows) : rows;
+
+        return OrderStatistic.Constant(rows) is Expression constant ? constant
+            : values.Type.IsAssignableTo(typeof(IQueryable)) ? statistic.Over(values)
+            : _frame is not null && _named?.Holds(values) == true
+                ? _frame.Name(statistic, values)
+            : Named.IsOfFrame(values)
+                ? node.Update(null, [rows, .. node.Arguments.Skip(1)])
+            : statistic.Read([
+                .. statistic
+                    .Values(values)
+                    .Select(value =>
+                        _named?.Holds(values) == true ? _named.Name(value) : value
+                    ),
+            ]);
     }
 
     private Expression Quotient(Func<Moments, Expression> statistic, Expression values)
@@ -295,8 +343,32 @@ internal sealed class Statistics : ExpressionVisitor
 
         public override Expression? Visit(Expression? node)
         {
-            _found |= node is MethodCallExpression call && IsStatistic(call);
+            _found |=
+                node is MethodCallExpression call
+                && (IsStatistic(call) || OrderStatistic.Of(call) is not null);
             return _found ? node : base.Visit(node);
+        }
+    }
+
+    // Whether a tree adds to a date or a datetime.
+    private sealed class Moved : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool In(Expression tree)
+        {
+            Moved moved = new();
+            _ = moved.Visit(tree);
+            return moved._found;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            _found |=
+                node.Method.DeclaringType is Type type
+                && (type == typeof(DateOnly) || type == typeof(DateTime))
+                && node.Method.Name.StartsWith("Add", StringComparison.Ordinal);
+            return base.VisitMethodCall(node);
         }
     }
 }

@@ -198,7 +198,7 @@ internal static class Conversions
         return Read(call, Spelling.Uuid, text => Guid.Parse(text), "Not a uuid literal");
     }
 
-    private const string OutOfRange = "a year outside 0001 to 9999";
+    public const string OutOfRange = "a year outside 0001 to 9999";
 
     // as... of a text and tryAs... of one that may be null, told apart by the
     // type of the call: a text that is a literal is read; of any other tryAs...
