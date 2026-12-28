@@ -218,7 +218,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
 
         FrameValues values = new(_origin, _row, _over, _plan, _sorted, Visit);
 
-        if ((First(node) ?? values.Of(node)) is Expression value)
+        if ((First(node) ?? values.Of(node) ?? values.Joined(node)) is Expression value)
         {
             return value;
         }

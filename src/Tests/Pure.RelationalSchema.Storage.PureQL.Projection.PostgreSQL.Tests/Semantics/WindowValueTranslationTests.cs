@@ -4,8 +4,8 @@ using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Da
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
 // The aggregates of a window PostgreSQL has no window function for: first and
-// last in an order of their own, min and max of strings, and countDistinct,
-// over every form of a frame, with a predicate and without.
+// last in an order of their own, min and max of strings, countDistinct and
+// concatAll, over every form of a frame, with a predicate and without.
 // Needs Docker.
 public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
@@ -143,6 +143,71 @@ public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
         );
     }
 
+    // In the order of the window, or over the partition in any order.
+    [Theory]
+    [InlineData("KEY(id)", "{\"partitionBy\": [FIELD(grp)]}", true)]
+    [InlineData("DESC(label)", "{\"partitionBy\": [FIELD(grp)]}", true)]
+    [InlineData("KEY(amount), DESC(id)", "{\"partitionBy\": [FIELD(day)]}", true)]
+    [InlineData(
+        "KEY(n), KEY(id)",
+        "{" + Keys + ", \"frame\": {\"preceding\": \"all\"}}",
+        true
+    )]
+    [InlineData(
+        "KEY(n), KEY(id)",
+        "{" + Keys + ", \"frame\": {\"preceding\": 1, \"following\": 1}}",
+        false
+    )]
+    [InlineData(
+        "KEY(n), KEY(id)",
+        "{\"partitionBy\": [FIELD(grp)], "
+            + Keys
+            + ", \"frame\": {\"following\": \"all\"}}",
+        false
+    )]
+    public void TextsOfAFrameAreJoinedInItsOrder(string order, string over, bool distinct)
+    {
+        foreach (string field in new[] { "label", "grp" })
+        {
+            Translated("concatAll", "string", field, Joined(order, false), over);
+
+            if (distinct)
+            {
+                Translated("concatAll", "string", field, Joined(order, true), over);
+            }
+        }
+    }
+
+    // The translator joins no array it sorts or groups.
+    [Theory]
+    [InlineData("KEY(label)", "{" + Keys + ", \"frame\": {\"preceding\": 1}}", false)]
+    [InlineData("KEY(n), KEY(id)", "{" + Keys + ", \"frame\": {\"preceding\": 1}}", true)]
+    [InlineData(
+        "KEY(n), KEY(id)",
+        "{" + Keys + ", \"frame\": {\"following\": \"all\"}}",
+        true
+    )]
+    public void TextsOfAMovingFrameInAnotherOrderAreJoinedInMemory(
+        string order,
+        string over,
+        bool distinct
+    )
+    {
+        _ = Translation.Refused(
+            _database,
+            Valued(
+                Function(
+                    "concatAll",
+                    "string",
+                    "grp",
+                    Joined(order, distinct),
+                    over,
+                    false
+                )
+            )
+        );
+    }
+
     private void Translated(
         string name,
         string type,
@@ -163,6 +228,11 @@ public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
     private static string Operation(string name, string type, string operands)
     {
         return $"{{\"operator\": \"{name}\", \"type\": {type}, {operands}}}";
+    }
+
+    private static string Joined(string order, bool distinct)
+    {
+        return $"\"separator\": {Literal("string", "\"; \"")}, {(distinct ? "\"distinct\": true, " : string.Empty)}\"orderBy\": [{order}]";
     }
 
     private static string Function(

@@ -21,6 +21,12 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   marked). A frame that moves on both sides may hold any of the rows with a
 //   value: the values are numbered, DENSE_RANK, and the frame's array of the
 //   numbers is grouped.
+// - concatAll: the values of the frame are an array, ARRAY_AGG, which comes in
+//   the order of its window, so where that is the order of the values, they
+//   are joined as they are, the first row with a value marked for the distinct
+//   ones. A frame of the window in another order, and one that moves away from
+//   the first row with a value, need the array sorted or grouped where it is
+//   joined, which the translator does not write: those stay in memory.
 internal sealed class FrameValues(
     ParameterExpression origin,
     ParameterExpression row,
@@ -42,6 +48,54 @@ internal sealed class FrameValues(
                 nameof(Enumerable.LongCount) => Count(node),
                 _ => null,
             };
+    }
+
+    // concatAll, string.Join(separator, values), or null for any other call.
+    public Expression? Joined(MethodCallExpression node)
+    {
+        if (
+            node.Method.DeclaringType != typeof(string)
+            || node.Method.Name != nameof(string.Join)
+            || node.Arguments is not [Expression separator, Expression rows]
+            || !Read(rows, out Values? values)
+        )
+        {
+            return null;
+        }
+
+        if (
+            !plan.IsPartition
+            && (
+                !Sort.IsFirst(values.Order, plan.Order, false)
+                || (values.IsDistinct && !plan.IsGrowing)
+            )
+        )
+        {
+            return null;
+        }
+
+        plan.IsStaged = true;
+        Expression value = Held(Counted(values));
+        Sort[] order = [.. values.Order, .. plan.Order];
+        Window window = over;
+
+        if (plan.IsPartition)
+        {
+            window = plan.Parted([], order, PostgreSqlFrame.Rows(null, null));
+            later.Add(window);
+        }
+
+        return Expression.Call(
+            ((Func<string?, string?[], string>)string.Join).Method,
+            visit(separator),
+            Array(
+                window,
+                values.IsDistinct
+                    ? Marked(value, plan.IsPartition ? order : null)
+                    : Expression.Not(WindowPlan.IsNull(value)),
+                value
+            )
+        );
     }
 
     private Expression? Count(MethodCallExpression node)
