@@ -345,6 +345,48 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
         );
     }
 
+    // Under a condition on an aggregate, a product with a tenth of a value at most
+    // is in range for every row, and so is one of few digits: it is computed for
+    // the groups that do not read it. One with more may fail for them.
+    [Theory]
+    [InlineData("amount", "0.1", true)]
+    [InlineData("amount", "-0.05", true)]
+    [InlineData("amount", "0.2", false)]
+    [InlineData("amount", "10", false)]
+    [InlineData("id", "2.5", true)]
+    [InlineData("id", "1234567890.5", false)]
+    public void ProductInRangeUnderAConditionOnAnAggregateIsTranslated(
+        string field,
+        string factor,
+        bool translated
+    )
+    {
+        string product = Op(
+            "multiply",
+            "decimal",
+            (
+                "values",
+                "[" + Field(field) + ", " + Literal("decimal", $"\"{factor}\"") + "]"
+            )
+        );
+        PureQLQuery query = Grouped(
+            Op(
+                "if",
+                "decimal",
+                ("condition", Compare("greaterThan", Count, Literal("integer", "1"))),
+                (
+                    "then",
+                    $$"""{"operator": "sum", "type": {{Type("decimal")}}, "selector": {{product}}}"""
+                ),
+                ("else", Literal("decimal", "\"0\""))
+            )
+        );
+
+        _ = translated
+            ? Translation.Translated(_database, query)
+            : Translation.Refused(_database, query);
+    }
+
     // The predicate is null, so not true, in the reading the selector fails in.
     [Fact]
     public void MeanOfAGroupReadsNoValueWhereThePredicateIsNull()
@@ -377,6 +419,40 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
                 }
                 """
             )
+        );
+    }
+
+    // The mean of a value that reads no row is the value, null of no rows.
+    [Theory]
+    [InlineData("2.5", 0)]
+    [InlineData("-0.3333333333333333333333333333", 0)]
+    [InlineData("2.5", 100)]
+    public void MeanOfAConstantOverAllRowsIsTranslated(string value, int above)
+    {
+        IReadOnlyList<string> result = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "t.readings"},
+                  "aggregate": [{"alias": "mean", "expression": {
+                    "operator": "average",
+                    "type": {{Type("decimal", true)}},
+                    "selector": {{Literal("decimal", $"\"{value}\"")}},
+                    "predicate": {{Compare(
+                    "greaterThan",
+                    Field("id"),
+                    Literal("integer", $"{above}")
+                )}}
+                  } }]
+                }
+                """
+            )
+        );
+
+        Assert.Equal(
+            above == 0,
+            string.Concat(result).Contains(value, StringComparison.Ordinal)
         );
     }
 

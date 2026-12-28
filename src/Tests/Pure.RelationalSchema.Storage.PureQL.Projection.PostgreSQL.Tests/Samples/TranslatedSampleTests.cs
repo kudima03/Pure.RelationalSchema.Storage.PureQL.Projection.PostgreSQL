@@ -49,7 +49,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "CountDistinctOverWindowsQuery",
         "CountDistinctSelectorKindsQuery",
         "DatetimeZoneKindsQuery",
-        "DeclaredOperatorTypesInGroupsQuery",
         "EveryAggregateOverARangeQuery",
         "EveryAggregateOverWindowsQuery",
         "EveryOperatorSignatureInAGroupedSelectQuery",

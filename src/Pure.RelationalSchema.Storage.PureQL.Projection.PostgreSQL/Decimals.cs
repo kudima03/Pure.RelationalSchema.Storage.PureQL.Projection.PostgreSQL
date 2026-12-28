@@ -202,7 +202,8 @@ internal sealed class Decimals : ExpressionVisitor
 
     // The sum of the values over the number of those that are not null, null for
     // none. Those of all the rows of a query are the ones of a group of them, so
-    // that they are read once.
+    // that they are read once. The mean of a value that reads no row, which the
+    // translator does not divide, is the value, their maximum.
     private Expression Average(MethodCallExpression node)
     {
         LambdaExpression selector = Lambda(node.Arguments[1])!;
@@ -214,6 +215,18 @@ internal sealed class Decimals : ExpressionVisitor
         }
 
         Type element = selector.Parameters[0].Type;
+
+        if (Closed.TryValue(selector.Body, out decimal _))
+        {
+            return Expression.Call(
+                typeof(Queryable),
+                nameof(Queryable.Max),
+                [element, node.Type],
+                rows,
+                Expression.Quote(selector)
+            );
+        }
+
         ParameterExpression all = Expression.Parameter(
             typeof(IGrouping<,>).MakeGenericType(typeof(int), element),
             "all"

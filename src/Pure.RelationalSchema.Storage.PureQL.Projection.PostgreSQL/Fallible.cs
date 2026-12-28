@@ -10,7 +10,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // cell, which PostgreSQL reads as its column), constants, comparisons,
 // conditions, tuples, conversions that keep every value and LINQ's own
 // operators (whose lambdas are visited in their turn). Arithmetic overflows
-// and divides by zero, and a function may refuse its argument.
+// and divides by zero, and a function may refuse its argument, but arithmetic
+// of so few digits that no result is out of range (Precision) does neither.
 internal sealed class Fallible : ExpressionVisitor
 {
     private bool _found;
@@ -34,6 +35,15 @@ internal sealed class Fallible : ExpressionVisitor
 
     public override Expression? Visit(Expression? node)
     {
+        if (
+            node is MethodCallExpression rounded
+            && Precision.IsScaledDown(rounded, out Expression? value)
+        )
+        {
+            _ = Visit(value);
+            return node;
+        }
+
         _found |= node is not null && !IsSafe(node);
         return _found ? node : base.Visit(node);
     }
@@ -42,8 +52,10 @@ internal sealed class Fallible : ExpressionVisitor
     {
         return node switch
         {
-            UnaryExpression { NodeType: ExpressionType.Convert } conversion =>
-                conversion.Method is null && Keeps(conversion),
+            UnaryExpression { NodeType: ExpressionType.Convert } conversion => (
+                conversion.Method is null
+                || conversion.Method.DeclaringType == typeof(decimal)
+            ) && Keeps(conversion),
             MethodCallExpression call => call.Method.DeclaringType == typeof(Enumerable)
                 || call.Method.DeclaringType == typeof(Queryable)
                 || call.Object?.Type.Name == typeof(PureQLWindow<>).Name
@@ -53,6 +65,10 @@ internal sealed class Fallible : ExpressionVisitor
                         or nameof(Equals)
                 || IsCell(call)
                 || Decimals.IsMean(call),
+            BinaryExpression operation
+                when Nullable.GetUnderlyingType(operation.Type) == typeof(decimal)
+                    || operation.Type == typeof(decimal) => Precision.IsWithin(operation)
+                || operation.NodeType == ExpressionType.Coalesce,
             NewExpression created => created.Type.FullName?.StartsWith(
                 "System.ValueTuple",
                 StringComparison.Ordinal
