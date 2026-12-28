@@ -11,7 +11,7 @@ internal static class Tuples
 {
     // The items a tuple has beside a nested rest, which the names of the
     // columns of a derived table would spell out.
-    private const int Items = 7;
+    private const int Most = 7;
 
     private static readonly Type[] Definitions =
     [
@@ -48,6 +48,12 @@ internal static class Tuples
             : Expression.Field(tuple, field);
     }
 
+    // An expression whose items of tuples built in place are read from there.
+    public static Expression Read(Expression value)
+    {
+        return new Reader().Visit(value);
+    }
+
     // The values of a tuple in turn, those of the tuples in it in their
     // place; a value that is no tuple is itself.
     public static IEnumerable<Expression> Values(Expression tuple)
@@ -60,9 +66,9 @@ internal static class Tuples
     // A tuple of the values, nested in as few levels as they need.
     public static Expression Of(IReadOnlyList<Expression> values)
     {
-        while (values.Count > Items)
+        while (values.Count > Most)
         {
-            values = [.. values.Chunk(Items).Select(Of)];
+            values = [.. values.Chunk(Most).Select(Of)];
         }
 
         return Expression.New(
@@ -90,5 +96,18 @@ internal static class Tuples
                 type.GetConstructors()[0],
                 fields.Select(field => Of(field.FieldType, values)).ToList()
             );
+    }
+
+    private sealed class Reader : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            Expression? owner = Visit(node.Expression);
+
+            return
+                owner is NewExpression && Is(owner.Type) && node.Member is FieldInfo field
+                ? Item(owner, field)
+                : node.Update(owner);
+        }
     }
 }
