@@ -193,23 +193,6 @@ public sealed class WindowTranslationTests(PostgreSqlDatabase database)
     }
 
     [Fact]
-    public void AverageOverAWindowRunsInMemory()
-    {
-        _ = Translation.Refused(
-            _database,
-            Valued(
-                "{\"operator\": \"average\", \"type\": "
-                    + Type("decimal", true)
-                    + ", \"selector\": "
-                    + Field("amount")
-                    + ", \"over\": {\"partitionBy\": ["
-                    + Field("grp")
-                    + "]}}"
-            )
-        );
-    }
-
-    [Fact]
     public void MedianOverAWindowRunsInMemory()
     {
         _ = Translation.Refused(

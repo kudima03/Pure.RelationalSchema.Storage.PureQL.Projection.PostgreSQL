@@ -5,8 +5,8 @@ using Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Samples;
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewriting;
 
 // The rewritten tree of every sample, handed to a provider that refuses it:
-// it reads the origin's tables, holds a marker or a PureQL operator for each
-// window and recursion, and the projection's result in memory is unchanged.
+// it reads the origin's tables, holds one marker, or several, for each
+// window and one for each recursion, and the projection's result in memory is unchanged.
 public sealed class SampleTreeTests
 {
     public static TheoryData<string> Samples =>
@@ -36,10 +36,10 @@ public sealed class SampleTreeTests
             Nodes.Of(tree).OfType<ConstantExpression>(),
             constant => constant.Value is RewritingTable
         );
-        Assert.Equal(
-            Count(original, "PureQLWindows.Over("),
-            Count(rewritten, "PureQLWindows.Over(")
-                + Count(rewritten, "PostgreSqlWindows.Over(")
+        Assert.DoesNotContain("PureQLWindows.Over(", rewritten, StringComparison.Ordinal);
+        Assert.True(
+            Count(rewritten, "PostgreSqlWindows.Over(")
+                >= Count(original, "PureQLWindows.Over(")
         );
         Assert.Equal(
             Count(original, "PureQLRecursion.Recursive("),
@@ -86,19 +86,6 @@ public sealed class SampleTreeTests
     {
         Assert.Contains(
             marker,
-            TreeText.Of(RewrittenTree.Of(Sample.Named(name).Query).Tree)
-        );
-    }
-
-    // A window PostgreSQL computes otherwise stays a PureQL window.
-    [Theory]
-    [InlineData("MovingAveragesQuery")]
-    [InlineData("EveryAggregateOverWindowsQuery")]
-    [InlineData("TemporalMeansOverWindowsQuery")]
-    public void SampleTreeKeepsAWindowAsItIs(string name)
-    {
-        Assert.Contains(
-            "PureQLWindows.Over(",
             TreeText.Of(RewrittenTree.Of(Sample.Named(name).Query).Tree)
         );
     }
