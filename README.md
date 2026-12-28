@@ -33,6 +33,10 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `count`, `sum`, `min`, `max`, `any`, `all` over a window | window aggregates, a predicate as `FILTER` |
 | `sum`, `average` of decimals over a window, also of dates and times | `SUM` and `COUNT` over the window in a derived table, and the rounding or the quotient over its rows; a rounded value a moving frame adds up is computed once for each row, in a derived table below |
 | `first`, `last` over a window | `FIRST_VALUE`, `LAST_VALUE`: over the whole partition in any order; over a frame in the order of the window, its first keys, or the reverse of them |
+| `first`, `last` with a predicate, or over a frame in any other order; `min`, `max` of strings over a window | the rows numbered in that order (`ROW_NUMBER`), the least number in the frame, `MIN(...) FILTER (WHERE ...)`, and `LAG` over that order by the distance to it |
+| `countDistinct` over a window | `COUNT(*) FILTER (WHERE ...)` of the first row of each value, over the partition and a frame with `"all"` on one side; over a frame that moves on both sides, the distinct numbers of the values (`DENSE_RANK`) in the `ARRAY_AGG` of the frame |
+| `concatAll` over a window | `ARRAY_TO_STRING(ARRAY_AGG(...) FILTER (WHERE ...) OVER (...), separator)`: over the partition in any order; over a frame in the order of the window |
+| A window function read lazily (under `if`, `coalesce`, `and`, `or`) whose operands or keys may fail | the operands under `CASE`, for the rows in the frame of a row that reaches the function (`BOOL_OR` over the partition, or the first and last positions of those frames); the keys only if a row reaches it |
 | An aggregate of a group read under a condition on the group's key (a branch of `if`, an operand of `coalesce`, `and` or `or` after the first) whose selector or predicate may fail | the aggregate over the rows of the groups that read it: the condition as its `FILTER`, so that PostgreSQL, which computes every aggregate of every group, computes it for no other row |
 | `first`, `last` of a selector that may fail (arithmetic, a function) | the selector computed once, from `first` and `last` of each value it reads, as PostgreSQL computes the selector of the aggregate for every row it sorts |
 | `variancePopulation`, `varianceSample`, `standardDeviationPopulation`, `standardDeviationSample`, `covariancePopulation`, `covarianceSample`, `correlation`, `regressionSlope`, `regressionIntercept`, `regressionRSquared`, over a group, all rows or a window | `SUM`s of the values, their squares and products, exact numerics computed once in a derived table, and one quotient of them, or the root of one, rounded once to 28 digits |
@@ -41,7 +45,7 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | Ranges of numbers, days, seconds, months | `RANGE BETWEEN` an offset or an interval; `"all"` over a key that may be null is a distance no two values are apart by (the largest decimal, also over integers, which are up to 2^64 − 1 apart), as `UNBOUNDED` would reach the null keys; towards smaller dates over such a key it is `UNBOUNDED`, with the rows whose key is null in a partition of their own |
 | A range of days on one side and months on the other | the window before the row, the one after it and the row's peers, which are in both: a count or a sum is the two less the peers |
 | Many windows in one query | the values of the rows held in shorter tuples, so that the columns of the derived tables keep names of their own within PostgreSQL's 63 characters |
-| Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
+| Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement; a step that groups by keys it all selects is `SELECT DISTINCT` of the aggregates over the partitions of those keys |
 | The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
 | `substring`, `position` with a start | `SUBSTRING`, and `STRPOS` in the `SUBSTRING` from the start on; a start below 1 or a negative length, which PostgreSQL would count into the string, fails the statement when a row computes it |
@@ -64,16 +68,17 @@ A function whose operands read no row (literals and parameters) is not rewritten
 
 Left in memory on purpose, as PostgreSQL computes them otherwise:
 
-- over a window: `countDistinct` and `concatAll`, `min` and `max` of strings, and `first` and `last` with a predicate, or over a frame in an order its rows are not in;
+- over a window: `concatAll` over a frame in an order its rows are not in, and with `distinct` over a frame that moves away from the first row of the partition (the translator joins no array it sorts or groups), and `countDistinct` and `concatAll` over a range of days on one side and months on the other;
 - `median`, the percentiles and `mode`;
 - a range of a distance PostgreSQL cannot subtract from every date (its timestamps end in 4714 BC) and that is shorter than the calendar;
-- a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated (unless every row evaluates the same function elsewhere in the expression);
+- `any` and `all` over a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) whose predicate may fail: the interpreter stops at the row that decides them, and PostgreSQL reads every row of the frame;
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
 - `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
+- a recursive subquery whose step groups and has a `having`, rounds an aggregate, leaves out a key, or reads a grouped subquery of the level: PostgreSQL takes no aggregate in the `SELECT` that reads the level;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 91 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 87 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
 
 ## Known gaps
 
@@ -85,7 +90,7 @@ Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, store
 
 - `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.8.0.0
 - `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.12.0
-- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use)
+- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use). Before 14, `EXTRACT(EPOCH ...)` is a `double precision`, so an `average` of datetimes may be some microseconds off there
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework
