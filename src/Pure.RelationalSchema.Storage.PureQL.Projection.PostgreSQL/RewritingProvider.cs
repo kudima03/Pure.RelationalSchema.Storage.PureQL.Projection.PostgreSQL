@@ -4,9 +4,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
 // The provider of a RewritingTable: every tree it is given is rewritten
 // (Rewriter), its aggregates written so that PostgreSQL evaluates only what
-// the specification evaluates, or refused (Aggregates), and handed to the
-// origin's provider, which runs it or refuses it with NotSupportedException,
-// as it would the tree as it was.
+// the specification evaluates, or refused (Aggregates), its statistics as
+// quotients of exact sums (Statistics), and handed to the origin's provider,
+// which runs it or refuses it with NotSupportedException, as it would the tree
+// as it was.
 internal sealed class RewritingProvider(IQueryProvider origin) : IQueryProvider
 {
     private readonly IQueryProvider _origin = origin;
@@ -33,6 +34,6 @@ internal sealed class RewritingProvider(IQueryProvider origin) : IQueryProvider
 
     private static Expression Rewritten(Expression expression)
     {
-        return Aggregates.Evaluated(Rewriter.Rewritten(expression));
+        return Statistics.Rewritten(Aggregates.Evaluated(Rewriter.Rewritten(expression)));
     }
 }

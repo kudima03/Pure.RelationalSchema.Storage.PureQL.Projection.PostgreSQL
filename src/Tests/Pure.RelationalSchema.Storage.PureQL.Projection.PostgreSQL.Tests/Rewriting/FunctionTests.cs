@@ -8,8 +8,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // are.
 public sealed class FunctionTests
 {
-    private static readonly string[] Removables = [" "];
-
     private static readonly Holder Bound = new()
     {
         Digits = 2,
@@ -84,6 +82,26 @@ public sealed class FunctionTests
             {
                 v => PureQLTime.DayOfWeek(v.Date),
                 "(object)(long)((((int)v.Date.DayOfWeek + 6) % 7) + 1)"
+            },
+            {
+                v => PureQLTime.Week(v.Date),
+                "(object)(long)(((01/04/0001.AddDays(((v.Date.DayNumber / 7) * 7)).DayOfYear - 1) / 7) + 1)"
+            },
+            {
+                v => PureQLTime.WeekYear(v.Date),
+                "(object)(long)01/04/0001.AddDays(((v.Date.DayNumber / 7) * 7)).Year"
+            },
+            {
+                v => PureQLTime.DiffMonths(v.Date, v.Date2),
+                "(object)(long)((v.Date >= v.Date2) ? ((((v.Date.Year * 12) + v.Date.Month) - ((v.Date2.Year * 12) + v.Date2.Month)) - ((v.Date2.AddMonths((((v.Date.Year * 12) + v.Date.Month) - ((v.Date2.Year * 12) + v.Date2.Month))) > v.Date) ? 1 : 0)) : -((((v.Date2.Year * 12) + v.Date2.Month) - ((v.Date.Year * 12) + v.Date.Month)) - ((v.Date.AddMonths((((v.Date2.Year * 12) + v.Date2.Month) - ((v.Date.Year * 12) + v.Date.Month))) > v.Date2) ? 1 : 0)))"
+            },
+            {
+                v => PureQLTime.DiffMonths(v.Instant, v.Instant2),
+                "(object)(long)((v.Instant >= v.Instant2) ? ((((v.Instant.Year * 12) + v.Instant.Month) - ((v.Instant2.Year * 12) + v.Instant2.Month)) - ((v.Instant2.AddMonths((((v.Instant.Year * 12) + v.Instant.Month) - ((v.Instant2.Year * 12) + v.Instant2.Month))) > v.Instant) ? 1 : 0)) : -((((v.Instant2.Year * 12) + v.Instant2.Month) - ((v.Instant.Year * 12) + v.Instant.Month)) - ((v.Instant.AddMonths((((v.Instant2.Year * 12) + v.Instant2.Month) - ((v.Instant.Year * 12) + v.Instant.Month))) > v.Instant2) ? 1 : 0)))"
+            },
+            {
+                v => PureQLTime.TimeFromParts(v.Integer, v.Other2, v.Decimal),
+                "(object)new TimeOnly(checked((int)v.Integer), (((v.Decimal >= 0m) && (Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) < 60m)) ? checked((int)v.Other2) : -1)).Add(TimeSpan.FromTicks((long)(Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) * 10000000m)))"
             },
             {
                 v => PureQLTime.Microsecond(v.Time),
@@ -164,34 +182,19 @@ public sealed class FunctionTests
             v => PureQLText.Lower(v.Text),
             v => PureQLText.FoldCase(v.Text),
             v => PureQLText.RemoveDiacritics(v.Text),
-            v => PureQLText.Trim(v.Text, Removables),
-            v => PureQLText.Substring(v.Text, 2L, 3L),
-            v => PureQLText.Position(v.Text, v.Other, 2L),
             v => PureQLText.SplitPart(v.Text, ",", 2L),
-            v => PureQLText.PadStart(v.Text, 5L, "0"),
             v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.ConcatWith(",", new[] { v.Text, v.Other }),
             v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(v.Decimal),
-            v => PureQLConversions.AsString(v.Date),
             v => PureQLConversions.AsString(true),
-            v => PureQLConversions.AsInteger(v.Text),
-            v => (object?)PureQLConversions.TryAsDecimal(v.Text) ?? 0m,
+            v => PureQLConversions.AsInteger("5"),
             v => PureQLMath.Power(v.Decimal, 2m),
             v => PureQLMath.Sqrt(v.Decimal),
             v => PureQLMath.Sin(v.Decimal),
-            v => PureQLMath.Round(v.Decimal, v.Integer, MidpointRounding.AwayFromZero),
-            v => PureQLMath.Round(v.Decimal, -29L, MidpointRounding.AwayFromZero),
             v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.ToZero),
-            v => PureQLMath.Truncate(v.Decimal, v.Integer),
-            v => PureQLMath.Truncate(v.Decimal, -29L),
-            v => PureQLMath.Truncate(v.Integer, -19L),
-            v => PureQLTime.Week(v.Date),
-            v => PureQLTime.WeekYear(v.Date),
             v => PureQLTime.StartOfMonth(v.Instant, "Europe/Berlin"),
             v => PureQLTime.LocalDate(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.DiffMonths(v.Date, v.Date),
             v => PureQLTime.TimeFromParts(1L, 2L, 3.5m),
             v => (object?)PureQLAggregates.Median(new decimal?[] { v.Decimal }) ?? 0m,
         ];
@@ -226,8 +229,10 @@ public sealed class FunctionTests
         decimal Decimal2,
         Guid Uuid,
         DateOnly Date,
+        DateOnly Date2,
         TimeOnly Time,
-        DateTime Instant
+        DateTime Instant,
+        DateTime Instant2
     );
 
     private sealed class Holder

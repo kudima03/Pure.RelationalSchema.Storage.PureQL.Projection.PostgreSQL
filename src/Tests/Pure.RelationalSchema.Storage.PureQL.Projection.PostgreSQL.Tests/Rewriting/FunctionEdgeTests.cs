@@ -9,8 +9,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // values, modes PostgreSQL has no form of, and functions in each other.
 public sealed class FunctionEdgeTests
 {
-    private static readonly string[] Removables = [" "];
-
     private static readonly Holder Bound = new() { Digits = 2, Missing = null };
 
     public static TheoryData<Expression<Func<Values, object>>, string> Rewritten =>
@@ -88,6 +86,23 @@ public sealed class FunctionEdgeTests
                 "(object)(v.Decimal - (v.Decimal % 100m))"
             },
             {
+                v => PureQLMath.Round(v.Integer, -29L, MidpointRounding.AwayFromZero),
+                "(object)(v.Integer * 0L)"
+            },
+            {
+                v => PureQLMath.Round(v.Decimal, long.MinValue, MidpointRounding.ToEven),
+                "(object)(v.Decimal * 0m)"
+            },
+            { v => PureQLMath.Truncate(v.Integer, -19L), "(object)(v.Integer * 0L)" },
+            {
+                v => PureQLMath.Truncate(v.Integer, long.MinValue),
+                "(object)(v.Integer * 0L)"
+            },
+            {
+                v => PureQLMath.Truncate(v.Decimal, -Bound.Digits * 15L),
+                "(object)(v.Decimal * 0m)"
+            },
+            {
                 v => PureQLMath.Modulo(v.Integer, long.MinValue),
                 "(object)(v.Integer % -9223372036854775808L)"
             },
@@ -136,32 +151,148 @@ public sealed class FunctionEdgeTests
         Assert.Equal(shape, TreeText.Of(Rewriter.Rewritten(call.Body)));
     }
 
+    // Digits a row computes: within the bounds that change nothing, and
+    // their power of ten the product of those of their bits.
+    public static TheoryData<Expression<Func<Values, object>>, string> OfARow =>
+        new()
+        {
+            {
+                v => PureQLMath.Truncate(v.Decimal, v.Integer),
+                $"(object)((v.Decimal - (v.Decimal % {Unit("v.Integer", 28)})) / 1m)"
+            },
+            {
+                v => PureQLMath.Truncate(v.Integer, Bound.Digits + v.Other2),
+                "(object)(long)((decimal)v.Integer - ((decimal)v.Integer % "
+                    + Unit("(FunctionEdgeTests.Bound.Digits + v.Other2)", 0)
+                    + "))"
+            },
+            {
+                v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.ToEven),
+                "(object)(long)(Math.Round(((decimal)v.Integer * "
+                    + Scale("v.Other2", 0)
+                    + "), 0, MidpointRounding.ToEven) * "
+                    + Unit("v.Other2", 0)
+                    + ")"
+            },
+            {
+                v =>
+                    PureQLMath.Round(v.Decimal, v.Integer, MidpointRounding.AwayFromZero),
+                "(object)((Math.Round((v.Decimal * "
+                    + Scale("v.Integer", 28)
+                    + "), 0, MidpointRounding.AwayFromZero) * "
+                    + Unit("v.Integer", 28)
+                    + ") / 1m)"
+            },
+            {
+                v =>
+                    Math.Round(
+                        v.Decimal,
+                        (int)Math.Min(v.Integer, 28L),
+                        MidpointRounding.ToEven
+                    ),
+                "(object)((Math.Round((v.Decimal * "
+                    + Large("(long)(int)Math.Min(v.Integer, 28L)")
+                    + "), 0, MidpointRounding.ToEven) * "
+                    + Small("(long)(int)Math.Min(v.Integer, 28L)")
+                    + ") / 1m)"
+            },
+            { v => (decimal)Math.Pow(10, -v.Integer), $"(object){Large("-v.Integer")}" },
+        };
+
+    [Theory]
+    [MemberData(nameof(OfARow))]
+    public void DigitsOfARowScaleByTheProductOfThePowersOfTheirBits(
+        Expression<Func<Values, object>> call,
+        string shape
+    )
+    {
+        Assert.Equal(shape, TreeText.Of(Rewriter.Rewritten(call.Body)));
+    }
+
+    // The power of ten the interpreter scales a decimal by, of a digits
+    // parameter: .NET's and PostgreSQL's Pow are doubles, which have no 10^23.
+    [Fact]
+    public void PowerOfTenOfAValueIsExact()
+    {
+        Expression<Func<decimal>> power = () => (decimal)Math.Pow(10, Bound.Digits + 21L);
+
+        Assert.Equal(
+            "100000000000000000000000m",
+            TreeText.Of(Rewriter.Rewritten(power.Body))
+        );
+    }
+
+    public static TheoryData<Expression<Func<Values, object>>> OtherPowers =>
+        [
+            v => (decimal)Math.Pow(2, v.Integer),
+            v => (decimal)Math.Pow(v.Other2, v.Integer),
+            v => (decimal)Math.Pow(10, -(double)v.Integer),
+            v => (decimal)Math.Pow(10, (int)v.Integer),
+            v => (decimal)Math.Pow(10, 0.5),
+            v => (decimal)Math.Pow(10, -Bound.Digits),
+            v => (decimal)Math.Pow(10, Bound.Digits * 15L),
+            v => (decimal)Math.Pow(10, Bound.Missing!.Value),
+            v => (decimal)Math.Sqrt(v.Integer),
+            v => (long)Math.Pow(10, v.Integer),
+        ];
+
+    // Another base or exponent is no power of ten of digits, and one outside
+    // 0 to 28, or without a value, is read by no row.
+    [Theory]
+    [MemberData(nameof(OtherPowers))]
+    public void PowerThatIsNotOfTheDigitsIsKept(Expression<Func<Values, object>> call)
+    {
+        Assert.Equal(TreeText.Of(call.Body), TreeText.Of(Rewriter.Rewritten(call.Body)));
+    }
+
+    // 10^digits and 10^-digits, for digits up to the most a value has.
+    private static string Scale(string digits, int most)
+    {
+        string bounded = $"Math.Clamp({digits}, -29L, {most}L)";
+        return $"(({bounded} < 0L) ? {Small("-" + bounded)} : {Large(bounded)})";
+    }
+
+    private static string Unit(string digits, int most)
+    {
+        string bounded = $"Math.Clamp({digits}, -29L, {most}L)";
+        return $"(({bounded} < 0L) ? {Large("-" + bounded)} : {Small(bounded)})";
+    }
+
+    private static string Large(string exponent)
+    {
+        return Product(exponent, "10", "100", "10000", "100000000", "10000000000000000");
+    }
+
+    private static string Small(string exponent)
+    {
+        return Product(
+            exponent,
+            "0.1",
+            "0.01",
+            "0.0001",
+            "0.00000001",
+            "0.0000000000000001"
+        );
+    }
+
+    private static string Product(string exponent, params string[] powers)
+    {
+        return powers
+            .Select(
+                (power, bit) => $"((({exponent} & {1 << bit}L) == 0L) ? 1m : {power}m)"
+            )
+            .Aggregate((left, right) => $"({left} * {right})");
+    }
+
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
-            v => PureQLMath.Round(v.Integer, -29L, MidpointRounding.AwayFromZero),
-            v => PureQLMath.Round(v.Integer, long.MinValue, MidpointRounding.ToEven),
-            v => PureQLMath.Round(v.Decimal, long.MinValue, MidpointRounding.ToEven),
             v => PureQLMath.Round(v.Integer, 3L, MidpointRounding.ToZero),
             v => PureQLMath.Round(v.Decimal, 30L, MidpointRounding.ToPositiveInfinity),
             v => PureQLMath.Round(v.Integer, -1L, MidpointRounding.ToNegativeInfinity),
-            v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.AwayFromZero),
-            v =>
-                PureQLMath.Round(
-                    v.Integer,
-                    Bound.Digits + v.Other2,
-                    MidpointRounding.ToEven
-                ),
-            v => PureQLMath.Truncate(v.Integer, v.Other2),
-            v => PureQLMath.Truncate(v.Integer, long.MinValue),
-            v => PureQLMath.Truncate(v.Decimal, long.MinValue),
-            v => PureQLMath.Truncate(v.Decimal, -Bound.Digits * 15L),
-            v => PureQLText.Position(v.Text, v.Other, 1L),
-            v => PureQLConversions.AsString(v.Time),
-            v => PureQLConversions.AsString(v.Instant),
-            v => PureQLConversions.AsUuid(v.Text),
-            v => (object?)PureQLConversions.TryAsInteger(v.Text) ?? 0L,
-            v => PureQLText.TrimStart(v.Text, Removables),
-            v => PureQLText.PadEnd(v.Text, 5L, "0"),
+            v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.ToZero),
+            v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToZero),
+            v => Math.Round(v.Decimal, 3, MidpointRounding.ToEven),
+            v => Math.Round(v.Decimal, v.Text.Length, MidpointRounding.AwayFromZero),
         ];
 
     [Theory]

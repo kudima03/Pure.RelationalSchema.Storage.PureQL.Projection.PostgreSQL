@@ -31,14 +31,15 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // (WindowRows): a quotient, first and last in an order of their own, a frame
 // read from its sides (Frames, Sides).
 // The window is left as it is, and runs in memory, when its function is one
-// PostgreSQL computes otherwise: every aggregate of PureQLAggregates (the
-// statistics), which the translator does not know; when its frame cannot be
+// PostgreSQL computes otherwise: an aggregate of PureQLAggregates, which the
+// translator does not know, but for the statistics that Statistics writes as
+// a quotient of sums over the frame afterwards; when its frame cannot be
 // written for PostgreSQL (Frames); and when a part of its value that not
 // every row evaluates (a branch of if, a later operand of coalesce, and or
-// or) aggregates what may fail (WindowFunctions). The translator refuses what it cannot
-// translate (concatAll, countDistinct, and first and last in an order the
-// frame is not in, the min and max of strings and uuids), which then runs in
-// memory too.
+// or) aggregates what may fail (WindowFunctions). The translator refuses
+// what it cannot translate (concatAll, countDistinct, and first and last in
+// an order the frame is not in, the min and max of strings and uuids), which
+// then runs in memory too.
 internal static class Windows
 {
     public static Expression? Rewritten(MethodCallExpression call)

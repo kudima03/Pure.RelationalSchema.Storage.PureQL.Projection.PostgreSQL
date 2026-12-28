@@ -36,6 +36,31 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
             "1",
             (s, o) => Position(Col(s, "label", o), Col(s, "grp", o))
         ),
+        ["position(label, 'p', id)"] = new(
+            "integer",
+            "2",
+            (s, o) => PositionFrom(Col(s, "label", o), Text("p"), Col(s, "id", o))
+        ),
+        ["substring(label, 2, id)"] = new(
+            "string",
+            "\"p\"",
+            (s, o) => Substring(Col(s, "label", o), Integer("2"), Col(s, "id", o))
+        ),
+        ["trim(label, ['a', 'b', 'z'])"] = new(
+            "string",
+            "\"pple\"",
+            (s, o) => Trim(Col(s, "label", o), "a", "b", "z")
+        ),
+        ["concatWith('-', grp, label)"] = new(
+            "string",
+            "\"a-apple\"",
+            (s, o) => ConcatWith("-", Col(s, "grp", o), Col(s, "label", o))
+        ),
+        ["padStart(label, 5, '.')"] = new(
+            "string",
+            "\"....z\"",
+            (s, o) => PadStart(Col(s, "label", o), "5", ".")
+        ),
         ["replace(label, 'p', 'q')"] = new(
             "string",
             "\"aqqle\"",
@@ -194,6 +219,41 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
                     "date",
                     Unary("startOfQuarter", "date", Col(s, "day", o))
                 )
+        ),
+        ["asString(amount)"] = new(
+            "string",
+            "\"2.25\"",
+            (s, o) => AsString(Col(s, "amount", o))
+        ),
+        ["asString(day)"] = new(
+            "string",
+            "\"2024-01-01\"",
+            (s, o) => AsString(Col(s, "day", o))
+        ),
+        ["asString(clock)"] = new(
+            "string",
+            "\"05:00:00.000001\"",
+            (s, o) => AsString(Col(s, "clock", o))
+        ),
+        ["asString(startOfMinute(at))"] = new(
+            "string",
+            "\"2024-01-31T10:00:00Z\"",
+            (s, o) => AsString(Unary("startOfMinute", "datetime", Col(s, "at", o)))
+        ),
+        ["asDecimal(asString(amount))"] = new(
+            "decimal",
+            "\"2.25\"",
+            (s, o) => Unary("asDecimal", "decimal", AsString(Col(s, "amount", o)))
+        ),
+        ["asDate(asString(day))"] = new(
+            "date",
+            "\"2024-01-01\"",
+            (s, o) => Unary("asDate", "date", AsString(Col(s, "day", o)))
+        ),
+        ["asInteger(asString(n))"] = new(
+            "integer",
+            "5",
+            (s, o) => Unary("asInteger", "integer", AsString(Col(s, "n", o)))
         ),
         ["asString(modulo(length(label), 2))"] = new(
             "string",
@@ -847,6 +907,62 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
             ("operand", operand),
             ("pattern", pattern),
             ("replacement", replacement)
+        );
+    }
+
+    private static string PositionFrom(string operand, string pattern, string start)
+    {
+        return Op(
+            "position",
+            "integer",
+            ("operand", operand),
+            ("pattern", pattern),
+            ("start", start)
+        );
+    }
+
+    private static string Substring(string operand, string start, string length)
+    {
+        return Op(
+            "substring",
+            "string",
+            ("operand", operand),
+            ("start", start),
+            ("length", length)
+        );
+    }
+
+    private static string Trim(string operand, params string[] removables)
+    {
+        return "{\"operator\": \"trim\", \"type\": "
+            + Type("string", IsNullable(operand))
+            + ", \"operand\": "
+            + operand
+            + ", \"removables\": ["
+            + string.Join(", ", removables.Select(Text))
+            + "]}";
+    }
+
+    // Never null: a null value is left out.
+    private static string ConcatWith(string separator, params string[] values)
+    {
+        return "{\"operator\": \"concatWith\", \"type\": "
+            + Type("string")
+            + ", \"separator\": "
+            + Text(separator)
+            + ", \"values\": ["
+            + string.Join(", ", values)
+            + "]}";
+    }
+
+    private static string PadStart(string operand, string length, string fill)
+    {
+        return Op(
+            "padStart",
+            "string",
+            ("operand", operand),
+            ("length", Integer(length)),
+            ("fill", Text(fill))
         );
     }
 
