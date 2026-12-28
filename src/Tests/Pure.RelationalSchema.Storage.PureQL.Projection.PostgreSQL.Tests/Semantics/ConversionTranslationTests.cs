@@ -246,6 +246,87 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
         }
     }
 
+    // The shortest text of a large double is another one in PostgreSQL, where the
+    // shortest in .NET is half way between two doubles. A result has 28 digits.
+    [Theory]
+    [InlineData("value")]
+    [InlineData("single")]
+    public void LargeDoubleIsReadAsInMemory(string field)
+    {
+        string value = Source("l.doubles", field, "decimal");
+        string most = new('9', 28);
+
+        IReadOnlyList<string> rows = Ran(
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "l.doubles"},
+                  "select": [
+                    {"alias": "id", "expression": {{Source(
+                    "l.doubles",
+                    "id",
+                    "integer"
+                )}}},
+                    {"alias": "read", "expression": {{value}}},
+                    {"alias": "v", "expression": {{AsString(value)}}}
+                  ],
+                  "where": {{And(
+                    Compare("lessThan", value, Literal("decimal", $"\"{most}\"")),
+                    Compare("greaterThan", value, Literal("decimal", $"\"-{most}\""))
+                )}},
+                  "orderBy": [{"expression": {{value}}}, {"column": "id"}]
+                }
+                """
+            ),
+            QueryExecution.Translated
+        );
+
+        Assert.True(rows.Count > 10_000);
+    }
+
+    public static TheoryData<string, int> CellsBeyondTheDecimals
+    {
+        get
+        {
+            TheoryData<string, int> cells = [];
+
+            for (int id = 0; id < LargeDoubles.Beyond.Count; id++)
+            {
+                cells.Add("value", id);
+                cells.Add("single", id);
+            }
+
+            return cells;
+        }
+    }
+
+    // The cell is not returned, only compared: reading it fails.
+    [Theory]
+    [MemberData(nameof(CellsBeyondTheDecimals))]
+    public void CellNoDecimalHoldsFails(string field, int id)
+    {
+        string row = Source("b.doubles", "id", "integer");
+
+        Fails(
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "b.doubles"},
+                  "select": [{"alias": "id", "expression": {{row}}}],
+                  "where": {{And(
+                    Compare("equal", row, Integer($"{id}")),
+                    Compare(
+                        "greaterThan",
+                        Source("b.doubles", field, "decimal"),
+                        Literal("decimal", "\"0\"")
+                    )
+                )}}
+                }
+                """
+            )
+        );
+    }
+
     // A date and a datetime PostgreSQL computes beyond the year 9999, where the
     // specification fails, have no text.
     [Theory]

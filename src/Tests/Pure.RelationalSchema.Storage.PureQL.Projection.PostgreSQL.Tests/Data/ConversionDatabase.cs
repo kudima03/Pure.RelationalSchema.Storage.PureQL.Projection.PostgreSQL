@@ -2,8 +2,8 @@ using Pure.RelationalSchema.Storage.Abstractions;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
 
-// The texts, the pairs of decimals and the small doubles beside the fixtures, in PostgreSQL
-// through the rewriting dataset and in memory.
+// The texts, the pairs of decimals, the small doubles and the large ones beside the
+// fixtures, in PostgreSQL through the rewriting dataset and in memory.
 public sealed class ConversionDatabase : IDisposable
 {
     private readonly PostgreSqlDatabase _database = new();
@@ -18,6 +18,8 @@ public sealed class ConversionDatabase : IDisposable
                 _database.Rewritten(Texts.Dataset),
                 _database.Rewritten(Amounts.Dataset),
                 _database.Rewritten(SmallDoubles.Dataset),
+                _database.Rewritten(LargeDoubles.Dataset),
+                _database.Rewritten(LargeDoubles.BeyondDataset),
             ]
         );
     }
@@ -30,6 +32,8 @@ public sealed class ConversionDatabase : IDisposable
             Texts.Dataset,
             Amounts.Dataset,
             SmallDoubles.Dataset,
+            LargeDoubles.Dataset,
+            LargeDoubles.BeyondDataset,
         ];
 
     // A statement run in the session the queries run in.
