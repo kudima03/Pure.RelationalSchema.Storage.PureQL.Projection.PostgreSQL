@@ -264,6 +264,12 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
             Truncate("decimal", Field("amount"), "-2"),
             Truncate("decimal", Row("decimal", "\"-250\""), "-2"),
             Truncate("decimal", Row("decimal", "\"-7\""), "0"),
+            Round("integer", Field("n"), "-29", null),
+            Round("integer", Field("n"), "-9223372036854775808", "halfEven"),
+            Truncate("integer", Row("integer", "9223372036854775807"), "-19"),
+            Truncate("integer", Field("n"), "-9223372036854775808"),
+            Truncate("decimal", Field("amount"), "-29"),
+            Truncate("decimal", Row("decimal", MaxDecimal), "-9223372036854775808"),
             Modulo("decimal", Row("decimal", "\"-7\""), Int("2")),
             IntegerDivide(Row("decimal", "\"-7\""), Int("2")),
             IntegerDivide(Row("decimal", "\"7\""), Dec("-2")),
@@ -272,6 +278,71 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
     [Theory]
     [MemberData(nameof(Rounding))]
     public void RoundingIsComputedByPostgreSqlAsInMemory(string expression)
+    {
+        _ = Translation.Translated(_database, Valued(expression));
+    }
+
+    // Each value with digits a row computes: runs of ten from -39 to 38, over
+    // both ends of the digits that change a value, and the extreme integers.
+    public static TheoryData<string> DigitsOfARow
+    {
+        get
+        {
+            string[] digits =
+            [
+                .. new[] { -40, -30, -20, -10, -1, 9, 18, 28 }.Select(from =>
+                    Op(
+                        "add",
+                        "integer",
+                        ("values", "[" + Field("id") + ", " + Int($"{from}") + "]")
+                    )
+                ),
+                Row("integer", "-9223372036854775808"),
+                Row("integer", "9223372036854775807"),
+            ];
+            string[] decimals =
+            [
+                "\"4999999999999999999999999999\"",
+                "\"-1555555555555555555555555555\"",
+                "\"12345678901234.56789012345678\"",
+                "\"-0.0000000000000000000000000015\"",
+                "\"2.5\"",
+                "\"-250\"",
+            ];
+            string[] integers =
+            [
+                "-4999999999999999999",
+                "4611686018427387904",
+                "250",
+                "-35",
+                "0",
+            ];
+            TheoryData<string> data = [];
+
+            foreach (string places in digits)
+            {
+                foreach (string value in decimals)
+                {
+                    data.Add(Round("decimal", Row("decimal", value), places, null));
+                    data.Add(Round("decimal", Row("decimal", value), places, "halfEven"));
+                    data.Add(Truncate("decimal", Row("decimal", value), places));
+                }
+
+                foreach (string value in integers)
+                {
+                    data.Add(Round("integer", Row("integer", value), places, null));
+                    data.Add(Round("integer", Row("integer", value), places, "halfEven"));
+                    data.Add(Truncate("integer", Row("integer", value), places));
+                }
+            }
+
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(DigitsOfARow))]
+    public void DigitsOfARowAreTranslatedAsInMemory(string expression)
     {
         _ = Translation.Translated(_database, Valued(expression));
     }
@@ -286,6 +357,19 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
             IntegerDivide(Row("decimal", "\"-9223372036854775809\""), Int("1")),
             IntegerDivide(Row("decimal", "\"1\""), Dec("0.0000000000000000000000000003")),
             Round("integer", Row("integer", "9223372036854775807"), "-1", null),
+            Round(
+                "integer",
+                Row("integer", "9223372036854775807"),
+                Row("integer", "-1"),
+                null
+            ),
+            Round(
+                "decimal",
+                Row("decimal", MaxDecimal),
+                Row("integer", "-28"),
+                "halfEven"
+            ),
+            Truncate("decimal", Modulo("decimal", Field("amount"), Dec("0")), "-29"),
             Round("integer", Row("integer", "-9223372036854775808"), "-1", "halfEven"),
             Round("integer", Row("integer", "5000000000000000000"), "-19", null),
             Round("integer", Row("integer", "-5000000000000000001"), "-19", "halfEven"),
@@ -347,56 +431,6 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
         FunctionThatFailsInMemoryFailsInPostgreSql(expression);
     }
 
-    public static TheoryData<string> Kept =>
-        [
-            Round("integer", Field("n"), "-29", null),
-            Round("integer", Field("n"), "-9223372036854775808", null),
-            Truncate("integer", Field("n"), "-19"),
-            Truncate("integer", Field("n"), "-9223372036854775808"),
-            Truncate("decimal", Field("amount"), "-29"),
-            Truncate("decimal", Field("amount"), "-9223372036854775808"),
-            Op(
-                "round",
-                "integer",
-                ("operand", Field("n")),
-                (
-                    "digits",
-                    Op(
-                        "subtract",
-                        "integer",
-                        ("values", "[" + Field("n") + ", " + Field("n") + "]")
-                    )
-                )
-            ),
-            Op(
-                "truncate",
-                "integer",
-                ("operand", Field("n")),
-                (
-                    "digits",
-                    Op(
-                        "subtract",
-                        "integer",
-                        ("values", "[" + Field("n") + ", " + Field("n") + "]")
-                    )
-                )
-            ),
-            Op(
-                "position",
-                "integer",
-                ("operand", Field("label")),
-                ("pattern", Text("a")),
-                ("start", Literal("integer", "2"))
-            ),
-        ];
-
-    [Theory]
-    [MemberData(nameof(Kept))]
-    public void FunctionPostgreSqlCannotTakeRunsInMemory(string expression)
-    {
-        _ = Translation.Refused(_database, Valued(expression));
-    }
-
     public static TheoryData<string, long> DigitsParameters =>
         new()
         {
@@ -406,6 +440,15 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
             { Round("decimal", Field("amount"), Param("d"), null), 1 },
             { Round("decimal", Field("amount"), Param("d"), "halfEven"), 1 },
             { Round("decimal", Field("amount"), Param("d"), "halfEven"), 0 },
+            {
+                Round(
+                    "decimal",
+                    Row("decimal", "\"2512345678901234567890123.5\""),
+                    Param("d"),
+                    null
+                ),
+                -23
+            },
             { Truncate("integer", Field("n"), Param("d")), -1 },
             { Truncate("decimal", Field("amount"), Param("d")), 1 },
             { Truncate("decimal", Field("amount"), Param("d")), -1 },

@@ -86,6 +86,10 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
             Unary("asString", "string", true, "n"),
             Unary("asString", "string", false, "id"),
             Unary("asString", "string", false, "uid"),
+            Unary("asString", "string", true, "amount"),
+            Unary("asString", "string", true, "day"),
+            Unary("asString", "string", true, "at"),
+            Unary("asString", "string", true, "clock"),
             Op(
                 "modulo",
                 "integer",
@@ -316,8 +320,6 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
             Unary("upper", "string", false, "label"),
             Unary("lower", "string", false, "label"),
             Unary("foldCase", "string", false, "label"),
-            Unary("asString", "string", true, "amount"),
-            Unary("asString", "string", true, "day"),
             Op(
                 "power",
                 "decimal",
@@ -326,7 +328,6 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
                 ("exponent", Literal("integer", "2"))
             ),
             Unary("sqrt", "decimal", false, "id"),
-            Unary("week", "integer", true, "day"),
             Op(
                 "matchesRegex",
                 "boolean",
