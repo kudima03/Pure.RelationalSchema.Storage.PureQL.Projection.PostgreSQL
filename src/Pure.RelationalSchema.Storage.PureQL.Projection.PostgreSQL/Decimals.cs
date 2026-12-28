@@ -247,8 +247,7 @@ internal sealed class Decimals : ExpressionVisitor
     private Expression Mean(Expression rows, LambdaExpression selector)
     {
         Expression? missing = Missing(selector.Body);
-        Expression count = Aggregate(
-            nameof(Enumerable.LongCount),
+        Expression count = Counted(
             rows,
             Expression.Lambda(
                 missing is null ? Expression.Constant(true) : Expression.Not(missing),
@@ -265,6 +264,29 @@ internal sealed class Decimals : ExpressionVisitor
                 Expression.Convert(count, typeof(decimal?))
             )
         );
+    }
+
+    // The number of the rows that meet a condition. One that may fail is evaluated
+    // only for those a filter of the rows keeps (Fallible.Both).
+    private MethodCallExpression Counted(Expression rows, LambdaExpression condition)
+    {
+        return
+            Fallible.Is(condition.Body)
+            && rows is MethodCallExpression { Arguments: [Expression all, _] } kept
+            && IsOfRows(kept, nameof(Enumerable.Where))
+            && kept.Arguments[1] is LambdaExpression filter
+            ? Aggregate(
+                nameof(Enumerable.LongCount),
+                all,
+                Expression.Lambda(
+                    Fallible.Both(
+                        Shape.Of(filter, condition.Parameters[0]),
+                        condition.Body
+                    ),
+                    condition.Parameters
+                )
+            )
+            : Aggregate(nameof(Enumerable.LongCount), rows, condition);
     }
 
     // Whether a call is a mean as it is written here, which cannot fail where its

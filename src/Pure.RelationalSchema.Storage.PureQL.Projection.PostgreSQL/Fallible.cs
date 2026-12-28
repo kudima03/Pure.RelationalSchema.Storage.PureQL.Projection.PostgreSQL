@@ -22,6 +22,16 @@ internal sealed class Fallible : ExpressionVisitor
         return fallible._found;
     }
 
+    // Both conditions, the second evaluated only where the first is true: the first
+    // may be null in PostgreSQL, where it is false in the tree, and NULL AND a
+    // condition evaluates the condition.
+    public static Expression Both(Expression first, Expression second)
+    {
+        return Is(second)
+            ? Expression.Condition(first, second, Expression.Constant(false))
+            : Expression.AndAlso(first, second);
+    }
+
     public override Expression? Visit(Expression? node)
     {
         _found |= node is not null && !IsSafe(node);

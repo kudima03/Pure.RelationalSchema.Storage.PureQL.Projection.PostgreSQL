@@ -345,6 +345,41 @@ public sealed class AggregateEvaluationTranslationTests(PostgreSqlDatabase datab
         );
     }
 
+    // The predicate is null, so not true, in the reading the selector fails in.
+    [Fact]
+    public void MeanOfAGroupReadsNoValueWhereThePredicateIsNull()
+    {
+        string selector = $$"""
+            {"operator": "integerDivide", "type": {{Type("integer")}},
+              "left": {{Literal("integer", "10")}},
+              "right": {"operator": "subtract", "type": {{Type("integer")}},
+                "values": [{{Field("id")}}, {{Literal("integer", "3")}}]} }
+            """;
+
+        _ = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "t.readings"},
+                  "groupBy": [{"alias": "g", "expression": {{Field("grp")}} }],
+                  "select": [{"alias": "g", "expression": {"key": "g", "type": {{Type("string", true)}} } }, {"alias": "mean", "expression": {
+                    "operator": "average",
+                    "type": {{Type("decimal", true)}},
+                    "selector": {{selector}},
+                    "predicate": {{Compare(
+                    "greaterThan",
+                    Field("n"),
+                    Literal("integer", "0")
+                )}}
+                  } }],
+                  "orderBy": [{"column": "g"}]
+                }
+                """
+            )
+        );
+    }
+
     private static string Key => $$"""{"key": "k", "type": {{Type("integer", true)}} }""";
 
     private static string KeyOrZero =>
