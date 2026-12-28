@@ -5,6 +5,21 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `average` over a window runs in PostgreSQL, also of dates, datetimes and times: the sum and the count of the window, divided exactly and rounded once to 28 digits.
+- `variancePopulation`, `varianceSample`, `covariancePopulation`, `covarianceSample`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` over a window run in PostgreSQL, computed exactly from sums of the values, their squares and their products.
+- `first` and `last` over a window run in PostgreSQL: in any order over the whole partition, and over a frame in the order of the window, its first keys or the reverse of them.
+- `"all"` in a range towards smaller keys over a date or a datetime that may be null, and a range in days on one side and in months on the other, run in PostgreSQL.
+- `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
+
+### Fixed
+
+- A query of more than about ten window functions runs in PostgreSQL, also under a filter over them: the columns of its rows were named by paths that share the 63 characters PostgreSQL keeps of a name, and the query ran in memory.
+- A window function that may fail, read under a check of its own value for null, runs in PostgreSQL: every row evaluates it in the check.
+
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 
 ### Changed
