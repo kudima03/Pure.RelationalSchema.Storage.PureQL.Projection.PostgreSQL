@@ -270,28 +270,22 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The aggregates PostgreSQL has no window form for, or computes
-    // otherwise, run in memory.
-    [Theory]
-    [InlineData("median", "decimal", true)]
-    public void AggregateWithoutAWindowFormRunsInMemory(
-        string aggregate,
-        string type,
-        bool nullable
-    )
-    {
-        string window =
-            "{\"operator\": \""
-            + aggregate
-            + "\", \"type\": "
-            + Type(type, nullable)
-            + ", \"selector\": "
-            + Field("n")
-            + ", \"over\": {\"partitionBy\": ["
-            + Field("grp")
-            + "]}}";
+    private static string TextsByLabel =>
+        $$"""
+            {"operator": "concatAll", "type": {{Type("string")}},
+              "selector": {{Field("label")}}, "separator": {{Literal("string", "\",\"")}},
+              "orderBy": [{"expression": {{Field("label")}} }],
+              "over": {"orderBy": [{"expression": {{Field(
+                "id"
+            )}} }], "frame": {"preceding": 1} } }
+            """;
 
-        Assert.Equal(QueryExecution.InMemory, Same(Valued(window)).Execution);
+    // The texts of a frame in an order its rows are not in, which the translator does
+    // not join, run in memory.
+    [Fact]
+    public void AggregateWithoutAWindowFormRunsInMemory()
+    {
+        Assert.Equal(QueryExecution.InMemory, Same(Valued(TextsByLabel)).Execution);
     }
 
     // One window PostgreSQL computes and one that stays in memory in the
@@ -307,12 +301,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
               "select": [
                 {"alias": "id", "expression": {{Field("id")}}},
                 {"alias": "rank", "expression": {{Function("rank", ByGroup)}}},
-                {"alias": "median", "expression": {"operator": "median", "type": {{Type(
-                "decimal",
-                true
-            )}}, "selector": {{Field("amount")}}, "over": {"partitionBy": [{{Field(
-                "grp"
-            )}}]} } }
+                {"alias": "texts", "expression": {{TextsByLabel}} }
               ],
               "orderBy": [{"expression": {{Field("id")}}}]
             }

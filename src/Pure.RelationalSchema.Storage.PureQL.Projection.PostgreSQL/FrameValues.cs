@@ -1,450 +1,325 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
-// The aggregates of a frame PostgreSQL has no window function for, read from
-// those it has, over rows that hold a number computed for each (WindowPlan):
+// The selector of a window that reads statistics of the sorted values of its frame
+// (OrderStatistic). PostgreSQL sorts no window aggregate, so the frame is read as an
+// array, ARRAY_AGG(value) OVER (...), and the statistic is that of the rows of the
+// array, (SELECT ... FROM UNNEST(array)), in a query of the window's rows, since a
+// window function stands in no FROM. (ARRAY_SORT would sort it in place, but only in
+// PostgreSQL 18, and an older one would fail the statement, not refuse the query.)
 //
-// - first and last in an order the rows of the frame are not in, or with a
-//   predicate, and min and max of strings, which are the first and the last of
-//   the values that are not null in the order of code points: the rows of the
-//   partition are numbered in that order, the row taken is the one with the
-//   least number in the frame, MIN(number) FILTER (WHERE ...), and LAG reads its
-//   value from the row that many places before, or after, in that order. The
-//   rows equal on every key of the order are numbered in the order of the
-//   window, as the interpreter takes them.
-// - countDistinct: a frame that holds the rows of the partition from the first,
-//   or up to the last, holds a value if it holds the first, or the last, row
-//   with it, so those rows are marked and counted: COUNT(*) FILTER (WHERE
-//   marked). A frame that moves on both sides may hold any of the rows with a
-//   value: the values are numbered, DENSE_RANK, and the frame's array of the
-//   numbers is grouped.
-// - concatAll: the values of the frame are an array, ARRAY_AGG, which comes in
-//   the order of its window, so where that is the order of the values, they
-//   are joined as they are, the first row with a value marked for the distinct
-//   ones. A frame of the window in another order, and one that moves away from
-//   the first row with a value, need the array sorted or grouped where it is
-//   joined, which the translator does not write: those stay in memory.
+//   1. the rows of the window, with what the selector reads of them and of the
+//      frame, and the array;
+//   2. the rows with each statistic in the place of its array, numbered: PostgreSQL
+//      would write a statistic again wherever it is read, but not that of a query
+//      that computes a window;
+//   3. the selector over them.
+//
+// Where the frame is the whole partition, one array is every row's: only the first
+// row of the partition holds it, and 3. is a window of the partition, in which every
+// row reads the statistic of the first, FIRST_VALUE(statistic) OVER (PARTITION BY
+// ... ORDER BY number). So a partition is sorted once, not once for each of its rows.
+//
+// It is made of the names of what the selector of the window reads, the window and the
+// parameters of its selector.
 internal sealed class FrameValues(
-    ParameterExpression origin,
-    ParameterExpression row,
-    Window over,
-    WindowPlan plan,
-    ICollection<Window> later,
-    Func<Expression, Expression> visit
+    Named named,
+    MethodCallExpression over,
+    IReadOnlyList<ParameterExpression> parameters
 )
 {
-    // The value of an aggregate, or null for any other call.
-    public Expression? Of(MethodCallExpression node)
+    private readonly Named _named = named;
+
+    private readonly MethodCallExpression _over = over;
+
+    private readonly IReadOnlyList<ParameterExpression> _parameters = parameters;
+
+    private readonly bool _partition = Closed.Value<PostgreSqlFrame?>(over.Arguments[3])
+        is PostgreSqlFrame frame
+        ? frame.TextValue.EndsWith(Whole, StringComparison.Ordinal)
+        : Lambda(over.Arguments[2]) is null;
+
+    private readonly List<(ParameterExpression Name, Expression Value)> _statistics = [];
+
+    private const string Whole = "BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING";
+
+    public bool IsEmpty => _statistics.Count == 0;
+
+    // The name of a statistic of the values of the frame, one for the same.
+    public Expression Name(OrderStatistic statistic, Expression values)
     {
-        return node.Method.DeclaringType != typeof(Enumerable)
-            ? null
-            : node.Method.Name switch
+        Expression array = statistic.Listed(values);
+        Expression held = _named.Name(
+            _partition
+                ? Expression.Condition(
+                    Expression.Equal(Number(_parameters[1]), Expression.Constant(1L)),
+                    array,
+                    Expression.Constant(null, array.Type)
+                )
+                : array
+        );
+        Expression value = statistic.Over(held);
+
+        foreach ((ParameterExpression name, Expression named) in _statistics)
+        {
+            if (Same.Is(named, value))
             {
-                nameof(Enumerable.FirstOrDefault) => First(node),
-                nameof(Enumerable.Min) or nameof(Enumerable.Max) => Extreme(node),
-                nameof(Enumerable.LongCount) => Count(node),
-                _ => null,
-            };
+                return name;
+            }
+        }
+
+        _statistics.Add((Expression.Parameter(value.Type, "statistic"), value));
+        return _statistics[^1].Name;
     }
 
-    // concatAll, string.Join(separator, values), or null for any other call.
-    public Expression? Joined(MethodCallExpression node)
+    // The rows the window passes on, or null where the selector reads the window
+    // otherwise than by values that have names, or the columns of a step would share
+    // one (ColumnNames).
+    public Expression? Rows(Expression rows, Expression selector)
     {
-        if (
-            node.Method.DeclaringType != typeof(string)
-            || node.Method.Name != nameof(string.Join)
-            || node.Arguments is not [Expression separator, Expression rows]
-            || !Read(rows, out Values? values)
-        )
+        Expression reading = _named.Visit(selector)!;
+        IReadOnlyList<Expression> keys = _partition ? Keys() : [];
+        Expression? number = _partition ? _named.Name(Number(_parameters[1])) : null;
+
+        if (_named.IsRead(reading))
         {
             return null;
         }
 
-        if (
-            !plan.IsPartition
-            && (
-                !Sort.IsFirst(values.Order, plan.Order, false)
-                || (values.IsDistinct && !plan.IsGrowing)
-            )
-        )
-        {
-            return null;
-        }
-
-        plan.IsStaged = true;
-        Expression value = Held(Counted(values));
-        Sort[] order = [.. values.Order, .. plan.Order];
-        Window window = over;
-
-        if (plan.IsPartition)
-        {
-            window = plan.Parted([], order, PostgreSqlFrame.Rows(null, null));
-            later.Add(window);
-        }
-
-        return Expression.Call(
-            ((Func<string?, string?[], string>)string.Join).Method,
-            visit(separator),
-            Array(
-                window,
-                values.IsDistinct
-                    ? Marked(value, plan.IsPartition ? order : null)
-                    : Expression.Not(WindowPlan.IsNull(value)),
-                value
-            )
+        IReadOnlyList<(ParameterExpression Name, Expression Value)> values =
+            _named.Values;
+        Expression held = Named.Tuple([.. values.Select(value => value.Value)]);
+        ParameterExpression first = Expression.Parameter(held.Type, "held");
+        ParameterExpression numbered = Frame(first);
+        Named.Replaced ofHeld = Fields(
+            [.. values.Select(value => value.Name)],
+            first,
+            values.Count
         );
-    }
+        IReadOnlyList<ParameterExpression> kept =
+        [
+            .. values.Select(value => value.Name).Where(name => !name.Type.IsArray),
+        ];
+        Expression computed = Named.Tuple([
+            .. kept.Select(ofHeld.Visit)!,
+            .. _statistics.Select(statistic => ofHeld.Visit(statistic.Value)),
+            Number(numbered),
+        ]);
 
-    private Expression? Count(MethodCallExpression node)
-    {
         if (
-            node.Arguments is not [MethodCallExpression distinct]
-            || distinct.Method.Name != nameof(Enumerable.Distinct)
-            || !Read(distinct, out Values? values)
-            || values.Order.Count > 0
+            !ColumnNames.AreDistinct(held.Type) || !ColumnNames.AreDistinct(computed.Type)
         )
         {
             return null;
         }
 
-        Expression value = Held(Counted(values));
+        Expression source = Over(
+            Over(
+                rows,
+                _over.Arguments[1],
+                _over.Arguments[2],
+                _over.Arguments[3],
+                Expression.Lambda(held, _parameters)
+            ),
+            null,
+            null,
+            null,
+            Expression.Lambda(computed, first, numbered)
+        );
+        IReadOnlyList<ParameterExpression> names =
+        [
+            .. kept,
+            .. _statistics.Select(statistic => statistic.Name),
+        ];
+        ParameterExpression row = Expression.Parameter(computed.Type, "values");
 
-        if (plan.IsPartition || plan.IsGrowing || plan.IsShrinking)
-        {
-            return plan.Call(
-                nameof(Enumerable.LongCount),
-                WindowPlan.Rows(over.Parameter),
-                plan.Of(Marked(value, plan.IsPartition ? plan.Order : null))
+        return number is not null
+            ? OfPartition(source, names, row, reading, keys, number)
+            : Call(
+                nameof(Queryable.Select),
+                Call(
+                    nameof(Queryable.Where),
+                    source,
+                    Expression.Lambda(Expression.Constant(true), row)
+                ),
+                Expression.Lambda(Fields(names, row, names.Count + 1).Visit(reading), row)
             );
-        }
+    }
 
-        plan.IsStaged = true;
-        Sort order = plan.Sorted(value, false);
-        Expression number = plan.Hold(
-            window =>
+    // The selector over the rows of the partition, each statistic that of the first.
+    private MethodCallExpression OfPartition(
+        Expression source,
+        IReadOnlyList<ParameterExpression> names,
+        ParameterExpression row,
+        Expression reading,
+        IReadOnlyList<Expression> keys,
+        Expression number
+    )
+    {
+        ParameterExpression window = Frame(row);
+        ParameterExpression other = Expression.Parameter(row.Type, "other");
+        ParameterExpression rows = Expression.Parameter(
+            typeof(IEnumerable<>).MakeGenericType(row.Type),
+            "rows"
+        );
+        Named.Replaced ofOther = Fields(names, other, names.Count + 1);
+        Named.Replaced ofRow = Fields(names, row, names.Count + 1);
+        Named.Replaced ofFirst = new(
+            _statistics.ToDictionary(
+                statistic => statistic.Name,
+                Expression (statistic) =>
+                    Expression.Call(
+                        typeof(PostgreSqlWindows),
+                        nameof(PostgreSqlWindows.FirstValue),
+                        [row.Type, statistic.Name.Type],
+                        window,
+                        Expression.Lambda(ofOther.Visit(statistic.Name), other)
+                    )
+            )
+        );
+
+        return Over(
+            source,
+            keys.Count == 0
+                ? null
+                : Expression.Lambda(
+                    typeof(Func<,>).MakeGenericType(row.Type, typeof(object)),
+                    Expression.Convert(
+                        Named.Tuple([.. keys.Select(ofRow.Visit)!]),
+                        typeof(object)
+                    ),
+                    row
+                ),
+            Expression.Lambda(
                 Expression.Call(
-                    typeof(PostgreSqlWindows),
-                    nameof(PostgreSqlWindows.DenseRank),
-                    [row.Type],
-                    window.Parameter
+                    typeof(Enumerable),
+                    nameof(Enumerable.OrderBy),
+                    [row.Type, typeof(long)],
+                    rows,
+                    Expression.Lambda(ofOther.Visit(number), other)
                 ),
-            plan.Parted(
-                [],
-                [
-                    value.Type == typeof(string)
-                        ? order with
-                        {
-                            Comparer = [Expression.Constant(PostgreSqlCollation.C)],
-                        }
-                        : order,
-                ],
-                null
-            )
-        );
-        ParameterExpression other = Expression.Parameter(number.Type, "number");
-        Expression groups = Grouped(
-            Array(over, Expression.Not(WindowPlan.IsNull(value)), number),
-            Expression.Lambda(other, other)
-        );
-        return Expression.Call(
-            typeof(Enumerable),
-            nameof(Enumerable.LongCount),
-            [Element(groups)],
-            groups
+                rows
+            ),
+            Expression.Constant(PostgreSqlFrame.Rows(null, 0), typeof(PostgreSqlFrame)),
+            Expression.Lambda(ofRow.Visit(ofFirst.Visit(reading)), row, window)
         );
     }
 
-    // Whether a row is the one that stands for its value, not null, in every
-    // frame that holds the value: the first row with it in an order, or, in that
-    // of the window, the first or the last the frames grow to hold.
-    private Expression Marked(Expression value, IReadOnlyList<Sort>? order)
-    {
-        Expression place = plan.Hold(
-            plan.Number,
-            plan.Parted(
-                plan.Apart is Expression apart ? [apart, value] : [value],
-                order ?? [plan.Sorted(plan.Position, !plan.IsGrowing)],
-                null
-            )
-        );
-
-        return Expression.AndAlso(
-            Expression.Not(WindowPlan.IsNull(value)),
-            Expression.Equal(place, Expression.Constant(1L))
-        );
-    }
-
-    // The values of the rows kept of a frame, in the order of its window.
-    private Expression Array(Window window, Expression kept, Expression value)
-    {
-        return Expression.Call(
-            typeof(Enumerable),
-            nameof(Enumerable.ToArray),
-            [value.Type],
-            Expression.Call(
-                typeof(Enumerable),
-                nameof(Enumerable.Select),
-                [row.Type, value.Type],
-                plan.Call(
-                    nameof(Enumerable.Where),
-                    WindowPlan.Rows(window.Parameter),
-                    plan.Of(kept)
-                ),
-                plan.Of(value)
-            )
-        );
-    }
-
-    private static MethodCallExpression Grouped(Expression values, LambdaExpression key)
-    {
-        return Expression.Call(
-            typeof(Enumerable),
-            nameof(Enumerable.GroupBy),
-            [key.Parameters[0].Type, key.ReturnType],
-            values,
-            key
-        );
-    }
-
-    private static Type Element(Expression sequence)
-    {
-        return sequence.Type.GetGenericArguments()[0];
-    }
-
-    private Expression? First(MethodCallExpression node)
+    // The keys of the partition, each by its name.
+    private IReadOnlyList<Expression> Keys()
     {
         return
-            node.Arguments is [MethodCallExpression select]
-            && IsOperator(select, nameof(Enumerable.Select))
-            && select.Arguments[1] is LambdaExpression selector
-            && Read(select.Arguments[0], out Values? values)
-            && !values.IsDistinct
-            && values.Value == row
-            ? Taken(
-                values.Kept is null ? null : Held(values.Kept),
-                values.Order,
-                selector
-            )
-            : null;
+            Lambda(_over.Arguments[1])
+                is not { Body: UnaryExpression { Operand: Expression keys } } partition
+            ? []
+            :
+            [
+                .. Tuples
+                    .Values(
+                        new Named.Replaced(
+                            new Dictionary<ParameterExpression, Expression>
+                            {
+                                [partition.Parameters[0]] = _parameters[0],
+                            }
+                        ).Visit(keys)
+                    )
+                    .Select(_named.Name),
+            ];
     }
 
-    // min and max of strings, by the comparer of their code points.
-    private Expression? Extreme(MethodCallExpression node)
+    // The fields of a tuple of a number of items, each in the place of the name of the
+    // one it holds, the first ones where the names are fewer.
+    private static Named.Replaced Fields(
+        IReadOnlyList<ParameterExpression> names,
+        ParameterExpression row,
+        int count
+    )
     {
-        if (
-            node.Type != typeof(string)
-            || node.Arguments is not [Expression rows, ConstantExpression comparer]
-            || !Read(rows, out Values? values)
-            || values.Order.Count > 0
-            || values.IsDistinct
-        )
-        {
-            return null;
-        }
-
-        Expression value = Held(Counted(values));
-
-        return Taken(
-            Expression.Not(WindowPlan.IsNull(value)),
-            [
-                new Sort(
-                    plan.Of(value),
-                    [comparer],
-                    node.Method.Name == nameof(Enumerable.Max)
-                ),
-            ],
-            plan.Of(value)
+        return new Named.Replaced(
+            names
+                .Zip(Named.Fields(row, count))
+                .ToDictionary(pair => pair.First, pair => pair.Second)
         );
     }
 
-    // The value of the first of the rows kept, all where there is no condition,
-    // in an order, or the default where none is.
-    private Expression Taken(
-        Expression? kept,
-        IReadOnlyList<Sort> order,
+    private static ParameterExpression Frame(ParameterExpression row)
+    {
+        return Expression.Parameter(
+            typeof(PostgreSqlWindow<>).MakeGenericType(row.Type),
+            "window"
+        );
+    }
+
+    private static MethodCallExpression Number(ParameterExpression window)
+    {
+        return Expression.Call(
+            typeof(PostgreSqlWindows),
+            nameof(PostgreSqlWindows.RowNumber),
+            window.Type.GetGenericArguments(),
+            window
+        );
+    }
+
+    private MethodCallExpression Over(
+        Expression rows,
+        Expression? partition,
+        Expression? order,
+        Expression? frame,
         LambdaExpression selector
     )
     {
-        Expression number = plan.Hold(
-            plan.Number,
-            plan.Parted([], [.. order, .. plan.Order], null)
-        );
-        Expression rows = WindowPlan.Rows(over.Parameter);
-        Expression first = plan.Extreme(
-            nameof(Enumerable.Min),
-            kept is null
-                ? rows
-                : plan.Call(nameof(Enumerable.Where), rows, plan.Of(kept)),
-            number
-        );
-        Window ordered = plan.Parted([], [plan.Sorted(number, false)], null);
-        later.Add(ordered);
+        Type element = selector.Parameters[0].Type;
+        Type[] parameters =
+        [
+            .. _over
+                .Method.GetGenericMethodDefinition()
+                .MakeGenericMethod(element, selector.ReturnType)
+                .GetParameters()
+                .Select(parameter => parameter.ParameterType),
+        ];
 
-        // A partition of more rows than an int counts fails the statement.
-        Expression places = Expression.Convert(
-            Expression.Subtract(number, Expression.Coalesce(first, number)),
-            typeof(int)
+        return Expression.Call(
+            _over
+                .Method.GetGenericMethodDefinition()
+                .MakeGenericMethod(element, selector.ReturnType),
+            rows,
+            Argument(partition, parameters[1]),
+            Argument(order, parameters[2]),
+            Argument(frame, parameters[3]),
+            Expression.Quote(selector)
         );
-        Expression value = Parts.Read(
-            selector,
-            part =>
-                Expression.Call(
-                    typeof(PostgreSqlWindows),
-                    nameof(PostgreSqlWindows.Lag),
-                    [row.Type, part.ReturnType],
-                    ordered.Parameter,
-                    visit(part),
-                    places,
-                    Expression.Default(part.ReturnType)
-                )
-        );
-
-        return kept is null
-            ? value
-            : Expression.Condition(
-                WindowPlan.IsNull(first),
-                Expression.Default(value.Type),
-                value
-            );
     }
 
-    // A sort key, computed only for the rows sorted where it may fail.
-    private Sort Guarded(Expression? kept, Sort sort)
+    private static Expression Argument(Expression? argument, Type type)
     {
-        return kept is null || !Fallible.Is(sort.Key.Body)
-            ? sort
-            : sort with
-            {
-                Key = plan.Of(
-                    Expression.Condition(
-                        kept,
-                        Shape.Of(sort.Key, row),
-                        Expression.Default(sort.Key.ReturnType)
-                    )
-                ),
-            };
+        return argument is null ? Expression.Constant(null, type)
+            : argument is LambdaExpression ? Expression.Quote(argument)
+            : argument;
     }
 
-    // A value beside each row, held by a name unless it is one already.
-    private Expression Held(Expression value)
+    private static MethodCallExpression Call(
+        string name,
+        Expression rows,
+        LambdaExpression lambda
+    )
     {
-        return value is ParameterExpression
-            ? value
-            : plan.Hold(_ => value, plan.Parted([], [], null));
+        Type element = lambda.Parameters[0].Type;
+
+        return Expression.Call(
+            typeof(Queryable),
+            name,
+            name == nameof(Queryable.Where) ? [element] : [element, lambda.ReturnType],
+            rows,
+            Expression.Quote(lambda)
+        );
     }
 
-    // The value of a row an aggregate counts, or null for a row it does not.
-    private static Expression Counted(Values values)
+    private static LambdaExpression? Lambda(Expression argument)
     {
-        Expression value = WindowPlan.IsNullable(values.Value.Type)
-            ? values.Value
-            : Expression.Convert(
-                values.Value,
-                typeof(Nullable<>).MakeGenericType(values.Value.Type)
-            );
-
-        return values.Kept is null
-            ? value
-            : Expression.Condition(
-                values.Kept,
-                value,
-                Expression.Constant(null, value.Type)
-            );
-    }
-
-    // What the operators over the rows of the frame read of each: the
-    // condition of Where, the value of Select and the sorts.
-    private bool Read(Expression rows, [NotNullWhen(true)] out Values? values)
-    {
-        values = null;
-
-        if (rows is MemberExpression { Expression: ParameterExpression window } frame)
-        {
-            values =
-                window == origin && frame.Member.Name == nameof(PureQLWindow<>.Rows)
-                    ? new Values(null, row, [], false)
-                    : null;
-            return values is not null;
-        }
-
-        IReadOnlyList<Sort> order = Sort.Of(rows, out Expression root);
-
-        if (order.Count > 0)
-        {
-            values =
-                Read(root, out Values? unsorted) && unsorted.Value == row
-                    ? unsorted with
-                    {
-                        Order =
-                        [
-                            .. order.Select(sort =>
-                                Guarded(
-                                    unsorted.Kept,
-                                    sort with
-                                    {
-                                        Key = (LambdaExpression)visit(sort.Key),
-                                    }
-                                )
-                            ),
-                        ],
-                    }
-                    : null;
-            return values is not null;
-        }
-
-        if (
-            rows is MethodCallExpression { Method.Name: nameof(Enumerable.Distinct) } all
-            && all.Arguments.Count == 1
-        )
-        {
-            values = Read(all.Arguments[0], out Values? every)
-                ? every with
-                {
-                    IsDistinct = true,
-                }
-                : null;
-            return values is not null;
-        }
-
-        if (
-            rows is not MethodCallExpression call
-            || call.Arguments is not [Expression source, LambdaExpression lambda]
-            || !Read(source, out Values? read)
-            || read.IsDistinct
-        )
-        {
-            return false;
-        }
-
-        Expression body = Shape.Of((LambdaExpression)visit(lambda), read.Value);
-        values =
-            IsOperator(call, nameof(Enumerable.Select)) ? read with { Value = body }
-            : IsOperator(call, nameof(Enumerable.Where))
-                ? read with
-                {
-                    Kept = read.Kept is null ? body : Fallible.Both(read.Kept, body),
-                }
+        return argument is UnaryExpression { Operand: LambdaExpression lambda }
+            ? lambda
             : null;
-        return values is not null;
     }
-
-    private static bool IsOperator(MethodCallExpression call, string name)
-    {
-        return call.Method.DeclaringType == typeof(Enumerable)
-            && call.Method.Name == name
-            && call.Arguments.Count == 2;
-    }
-
-    // Which rows an aggregate reads, all where there is no condition, the value
-    // it reads of each, the order it reads them in, and whether it reads each value
-    // once.
-    private sealed record Values(
-        Expression? Kept,
-        Expression Value,
-        IReadOnlyList<Sort> Order,
-        bool IsDistinct
-    );
 }

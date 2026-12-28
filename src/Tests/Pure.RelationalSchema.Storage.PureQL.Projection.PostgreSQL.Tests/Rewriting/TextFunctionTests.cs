@@ -3,19 +3,25 @@ using Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewriting;
 
-// The shapes of substring, position with a start, trim, concatWith and the
-// paddings, and the calls of them that have none.
+// The shapes of substring, position with a start, trim, concatWith, splitPart,
+// repeat and the paddings, and the calls of them that have none.
 public sealed class TextFunctionTests
 {
     private static readonly string[] Blanks = [" ", "\t"];
 
     private static readonly string[] Pair = ["\uD83D", "\uDE00"];
 
+    private static readonly string[] Halved = ["a\uD83D"];
+
     private static readonly string[] Zero = ["0"];
 
     private static readonly string[] Nothing = [""];
 
-    private static readonly string[] Several = [" ", "ab"];
+    private static readonly string[] Several = [" ", "ab", "", "ab"];
+
+    private static readonly string[] Nested = ["a", "ab", "abc", "c"];
+
+    private static readonly string[] Long = [new string('-', 1001)];
 
     private static readonly Holder Bound = new()
     {
@@ -91,11 +97,55 @@ public sealed class TextFunctionTests
             },
             {
                 v => PureQLText.PadStart(v.Text, 5L, "xy"),
-                "String.Concat(PureQLText.PadEnd(\"\", 5L, \"xy\").Substring(0, Math.Max((5 - v.Text.Length), 0)), v.Text)"
+                "PostgreSqlText.Lpad(v.Text, Math.Max((int)Math.Clamp(5L, 0L, 2147483647L), v.Text.Length), \"xy\")"
             },
             {
-                v => PureQLText.PadEnd(v.Text, -5L, "xy"),
-                "String.Concat(v.Text, PureQLText.PadEnd(\"\", -5L, \"xy\").Substring(0, Math.Max((0 - v.Text.Length), 0)))"
+                v => PureQLText.PadEnd("a\U0001F600", v.Number, v.Other),
+                "PostgreSqlText.Rpad(\"a\U0001F600\", Math.Max((int)Math.Clamp(v.Number, 0L, 2147483647L), (int)PureQLText.Length(\"a\U0001F600\")), v.Other)"
+            },
+            {
+                v => PureQLText.PadEnd(v.Text, 268435454L, "0"),
+                "PostgreSqlText.Rpad(v.Text, Math.Max((int)Math.Clamp(268435454L, 0L, 2147483647L), v.Text.Length), \"0\")"
+            },
+            {
+                v => PureQLText.SplitPart(v.Text, ",", v.Number),
+                "PostgreSqlText.SplitPart(v.Text, \",\", (int)Math.Clamp(v.Number, -2147483647L, 2147483647L))"
+            },
+            {
+                v => PureQLText.Repeat(v.Text, 2L),
+                "String.Concat(v.Text.Repeat((int)Math.Clamp(2L, -1L, 2147483647L)))"
+            },
+            {
+                v => PureQLText.TrimStart(v.Text, Several),
+                "PostgreSqlRegex.RegexpReplace(v.Text, \"^(?:\\u0020|ab)+\", \"\")"
+            },
+            {
+                v => PureQLText.TrimStart(v.Text, Nested),
+                "PostgreSqlRegex.RegexpReplace(v.Text, \"^(?:a(?!b|bc)|ab(?!c)|abc|c)+\", \"\")"
+            },
+            {
+                v => PureQLText.TrimEnd(v.Text, Nested),
+                "PostgreSqlRegex.RegexpReplace(v.Text, \"(?:a|ab|abc|(?<!ab)c)+$\", \"\")"
+            },
+            {
+                v => PureQLText.Trim(v.Text, new[] { Bound.Text }),
+                "PostgreSqlRegex.RegexpReplace(PostgreSqlRegex.RegexpReplace(v.Text, \"^(?:a\\U0001f600)+\", \"\"), \"(?:a\\U0001f600)+$\", \"\")"
+            },
+            {
+                v =>
+                    PureQLText.ConcatWith(
+                        "",
+                        new[] { PureQLText.SplitPart(v.Text, ",", 1L), "x" }
+                    ),
+                "String.Concat((PostgreSqlText.SplitPart(v.Text, \",\", (int)Math.Clamp(1L, -2147483647L, 2147483647L)) ?? \"\"), (\"x\" ?? \"\"))"
+            },
+            {
+                v =>
+                    PureQLText.ConcatWith(
+                        "-",
+                        new[] { PureQLText.PadEnd(v.Text, 1L, "x"), "x" }
+                    ),
+                "String.Concat(String.Concat(\"-\", PostgreSqlText.Rpad(v.Text, Math.Max((int)Math.Clamp(1L, 0L, 2147483647L), v.Text.Length), \"x\")), String.Concat(\"-\", \"x\")).Substring((int)PureQLText.Length(\"-\"))"
             },
         };
 
@@ -111,21 +161,17 @@ public sealed class TextFunctionTests
 
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
-            v => PureQLText.Trim(v.Text, Several),
             v => PureQLText.Trim(v.Text, new[] { v.Other }),
-            v => PureQLText.Trim(v.Text, new[] { Bound.Text }),
             v => PureQLText.Trim(v.Text, new[] { Bound.Text.Substring(9) }),
             v => PureQLText.Trim(v.Text, Pair),
+            v => PureQLText.TrimStart(v.Text, Halved),
             v => PureQLText.Trim(v.Text, v.Others),
             v => PureQLText.ConcatWith("-", v.Others),
-            v => PureQLText.PadStart(v.Text, v.Number, "0"),
-            v => PureQLText.PadStart(v.Text, 1001L, "0"),
-            v => PureQLText.PadStart(v.Text, 5L / (Bound.Number - 3), "0"),
-            v => PureQLText.PadEnd(v.Text, Bound.Missing!.Value, "0"),
-            v => PureQLText.PadEnd(v.Text, 5L, v.Other),
-            v => PureQLText.Repeat(v.Text, 2L),
+            v => PureQLText.PadStart(v.Text, 268435455L, "0"),
+            v => PureQLText.PadEnd(v.Text, 268435455L, v.Other),
+            v => PureQLText.Repeat(v.Text, 268435455L),
+            v => PureQLText.TrimEnd(v.Text, Long),
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.SplitPart(v.Text, ",", 2L),
             v => PureQLText.Substring(Bound.Text, Bound.Number, 1L),
             v => PureQLText.Position(Bound.Text, "a", Bound.Number),
             v => PureQLText.ConcatWith("-", new[] { Bound.Text, "x" }),
@@ -150,7 +196,5 @@ public sealed class TextFunctionTests
         public string Emoji { get; init; } = string.Empty;
 
         public long Number { get; init; }
-
-        public long? Missing { get; init; }
     }
 }

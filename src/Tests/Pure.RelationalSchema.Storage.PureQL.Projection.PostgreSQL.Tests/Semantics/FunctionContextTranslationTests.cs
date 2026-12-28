@@ -59,7 +59,27 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
         ["padStart(label, 5, '.')"] = new(
             "string",
             "\"....z\"",
-            (s, o) => PadStart(Col(s, "label", o), "5", ".")
+            (s, o) => Pad("padStart", Col(s, "label", o), Integer("5"), Text("."))
+        ),
+        ["padEnd(label, id, grp)"] = new(
+            "string",
+            "\"apple\"",
+            (s, o) => Pad("padEnd", Col(s, "label", o), Col(s, "id", o), Col(s, "grp", o))
+        ),
+        ["repeat(label, id)"] = new(
+            "string",
+            "\"appleapple\"",
+            (s, o) => Repeat(Col(s, "label", o), Col(s, "id", o))
+        ),
+        ["splitPart(label, 'p', id)"] = new(
+            "string",
+            "\"A\"",
+            (s, o) => SplitPart(Col(s, "label", o), Text("p"), Col(s, "id", o))
+        ),
+        ["trimEnd(label, ['ple', 'e', 'p'])"] = new(
+            "string",
+            "\"a\"",
+            (s, o) => TrimEnd(Col(s, "label", o), "ple", "e", "p")
         ),
         ["replace(label, 'p', 'q')"] = new(
             "string",
@@ -934,7 +954,19 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
 
     private static string Trim(string operand, params string[] removables)
     {
-        return "{\"operator\": \"trim\", \"type\": "
+        return Trim("trim", operand, removables);
+    }
+
+    private static string TrimEnd(string operand, params string[] removables)
+    {
+        return Trim("trimEnd", operand, removables);
+    }
+
+    private static string Trim(string name, string operand, string[] removables)
+    {
+        return "{\"operator\": \""
+            + name
+            + "\", \"type\": "
             + Type("string", IsNullable(operand))
             + ", \"operand\": "
             + operand
@@ -955,14 +987,30 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
             + "]}";
     }
 
-    private static string PadStart(string operand, string length, string fill)
+    private static string Pad(string name, string operand, string length, string fill)
     {
         return Op(
-            "padStart",
+            name,
             "string",
             ("operand", operand),
-            ("length", Integer(length)),
-            ("fill", Text(fill))
+            ("length", length),
+            ("fill", fill)
+        );
+    }
+
+    private static string Repeat(string operand, string count)
+    {
+        return Op("repeat", "string", ("operand", operand), ("count", count));
+    }
+
+    private static string SplitPart(string operand, string delimiter, string index)
+    {
+        return Op(
+            "splitPart",
+            "string",
+            ("operand", operand),
+            ("delimiter", delimiter),
+            ("index", index)
         );
     }
 

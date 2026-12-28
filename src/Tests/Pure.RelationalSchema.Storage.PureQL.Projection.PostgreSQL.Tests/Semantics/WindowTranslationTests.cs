@@ -193,13 +193,13 @@ public sealed class WindowTranslationTests(PostgreSqlDatabase database)
     }
 
     [Fact]
-    public void MedianOverAWindowRunsInMemory()
+    public void CountOfDistinctValuesOverAWindowIsTranslated()
     {
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Valued(
-                "{\"operator\": \"median\", \"type\": "
-                    + Type("decimal", true)
+                "{\"operator\": \"countDistinct\", \"type\": "
+                    + Type("integer")
                     + ", \"selector\": "
                     + Field("amount")
                     + ", \"over\": {\"partitionBy\": ["

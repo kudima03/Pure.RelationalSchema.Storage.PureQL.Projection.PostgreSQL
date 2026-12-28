@@ -227,20 +227,11 @@ public sealed class FunctionTests
 
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
-            v => PureQLText.Upper(v.Text),
-            v => PureQLText.Lower(v.Text),
-            v => PureQLText.FoldCase(v.Text),
-            v => PureQLText.RemoveDiacritics(v.Text),
-            v => PureQLText.SplitPart(v.Text, ",", 2L),
-            v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(true),
             v => PureQLConversions.AsInteger("5"),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToEven),
             v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.ToZero),
-            v => PureQLTime.StartOfMonth(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.LocalDate(v.Instant, "Europe/Berlin"),
             v => PureQLTime.TimeFromParts(1L, 2L, 3.5m),
             v => (object?)PureQLAggregates.Median(new decimal?[] { v.Decimal }) ?? 0m,
         ];

@@ -24,7 +24,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   of one after it if the least first position of those is not after it.
 // - Any, whether a row reaches the function at all: a key of the window that
 //   may fail is computed for every row then, and for none otherwise;
-// - what else a function is read from (FrameValues), in stages of its own.
+// - what else a function is read from (FrameAggregates), in stages of its own.
 internal sealed class WindowPlan
 {
     private readonly ParameterExpression _row;

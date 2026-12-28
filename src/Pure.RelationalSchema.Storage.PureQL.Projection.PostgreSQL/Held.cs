@@ -13,8 +13,8 @@ internal sealed class Held(ParameterExpression window) : ExpressionVisitor
     public IReadOnlyList<(ParameterExpression Name, Expression Value)> Values => _values;
 
     // Whether an expression is a function of a window: an aggregate of the
-    // rows of its frame, the array of them included but not what is read from
-    // it, or a function of the marker.
+    // rows of its frame, the array of them included but not what is read from it,
+    // also a statistic that Statistics writes later, or a function of the marker.
     public static bool Is(Expression node, ParameterExpression window)
     {
         return node is MethodCallExpression call && Root(call) == window;
@@ -63,7 +63,8 @@ internal sealed class Held(ParameterExpression window) : ExpressionVisitor
             } => node,
             MethodCallExpression call
                 when call.Method.DeclaringType == typeof(Enumerable)
-                    || call.Method.DeclaringType == typeof(PostgreSqlWindows) => Root(
+                    || call.Method.DeclaringType == typeof(PostgreSqlWindows)
+                    || call.Method.DeclaringType == typeof(PureQLAggregates) => Root(
                 call.Arguments[0]
             ),
             MemberExpression { Expression: ParameterExpression window } => window,

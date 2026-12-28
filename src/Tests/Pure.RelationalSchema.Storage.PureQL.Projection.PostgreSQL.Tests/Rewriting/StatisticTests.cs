@@ -155,16 +155,6 @@ public sealed class StatisticTests
         Assert.Same(tree, Statistics.Rewritten(tree));
     }
 
-    [Fact]
-    public void StatisticThatNeedsAnOrderIsLeftAsItIs()
-    {
-        IQueryable<decimal?> tree = Groups.Select(group =>
-            PureQLAggregates.Median(group)
-        );
-
-        Assert.Equal(TreeText.Of(tree.Expression), Rewritten(tree.Expression));
-    }
-
     // The root of the quotient, rounded once with it, not the root of a rounded
     // variance.
     [Fact]
