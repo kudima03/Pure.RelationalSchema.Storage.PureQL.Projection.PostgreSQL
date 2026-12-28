@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
@@ -206,10 +207,21 @@ internal sealed class Statistics : ExpressionVisitor
             );
         }
 
+        Expression groups = Call(
+            nameof(Queryable.Select),
+            Visit(steps[0].Arguments[0]),
+            values
+        );
+
+        if (steps.Zip(lambdas).Any(step => IsFilter(step.First) && Found.In(step.Second)))
+        {
+            (groups, readings) = Apart(groups, readings);
+        }
+
         return steps
             .Zip(readings)
             .Aggregate(
-                Call(nameof(Queryable.Select), Visit(steps[0].Arguments[0]), values),
+                groups,
                 (rows, step) =>
                     Call(
                         step.First.Method.Name,
@@ -218,6 +230,70 @@ internal sealed class Statistics : ExpressionVisitor
                         [.. step.First.Arguments.Skip(2)]
                     )
             );
+    }
+
+    private static bool IsFilter(MethodCallExpression step)
+    {
+        return step.Method.Name == nameof(Queryable.Where);
+    }
+
+    // The values of groups in a derived table that numbers them, and the lambdas over
+    // it: the translator writes a filter of the values of groups as HAVING, with every
+    // value where it is read, but not one of values that stand beside a window. A
+    // statistic reads its sums and its sorted values dozens of times, and a value
+    // computed of the time zone of a row takes 10 KB each time.
+    private static (Expression Rows, IReadOnlyList<LambdaExpression> Readings) Apart(
+        Expression groups,
+        IReadOnlyList<LambdaExpression> readings
+    )
+    {
+        Type type = readings[0].Parameters[0].Type;
+        ParameterExpression values = Expression.Parameter(type, "values");
+        ParameterExpression window = Expression.Parameter(
+            typeof(PostgreSqlWindow<>).MakeGenericType(type),
+            "window"
+        );
+        Expression numbered = Tuples.Of([
+            values,
+            Expression.Call(
+                typeof(PostgreSqlWindows),
+                nameof(PostgreSqlWindows.RowNumber),
+                [type],
+                window
+            ),
+        ]);
+        ParameterExpression held = Expression.Parameter(numbered.Type, "held");
+        MethodInfo over = typeof(PostgreSqlWindows)
+            .GetMethod(nameof(PostgreSqlWindows.Over))!
+            .MakeGenericMethod(type, numbered.Type);
+
+        return (
+            Expression.Call(
+                over,
+                [
+                    groups,
+                    .. over.GetParameters()[1..^1]
+                        .Select(none => Expression.Constant(null, none.ParameterType)),
+                    Expression.Quote(Expression.Lambda(numbered, values, window)),
+                ]
+            ),
+            [
+                .. readings.Select(reading =>
+                    Expression.Lambda(
+                        new Named.Replaced(
+                            new Dictionary<ParameterExpression, Expression>
+                            {
+                                [reading.Parameters[0]] = Expression.Field(
+                                    held,
+                                    nameof(ValueTuple<,>.Item1)
+                                ),
+                            }
+                        ).Visit(reading.Body),
+                        held
+                    )
+                ),
+            ]
+        );
     }
 
     private static LambdaExpression? Lambda(Expression argument)
@@ -350,7 +426,8 @@ internal sealed class Statistics : ExpressionVisitor
         }
     }
 
-    // Whether a tree adds to a date or a datetime.
+    // Whether a tree adds to a date or a datetime, otherwise than in a function of a
+    // time zone, which fails for a result beyond the calendar itself (Zones).
     private sealed class Moved : ExpressionVisitor
     {
         private bool _found;
@@ -364,6 +441,11 @@ internal sealed class Statistics : ExpressionVisitor
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (node.Method.DeclaringType == typeof(PostgreSqlTimeZone))
+            {
+                return node;
+            }
+
             _found |=
                 node.Method.DeclaringType is Type type
                 && (type == typeof(DateOnly) || type == typeof(DateTime))
