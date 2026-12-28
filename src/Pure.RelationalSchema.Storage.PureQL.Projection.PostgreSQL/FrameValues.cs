@@ -7,8 +7,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // (OrderStatistic). PostgreSQL sorts no window aggregate, so the frame is read as an
 // array, ARRAY_AGG(value) OVER (...), and the statistic is that of the rows of the
 // array, (SELECT ... FROM UNNEST(array)), in a query of the window's rows, since a
-// window function stands in no FROM. (ARRAY_SORT would sort it in place, but only in
-// PostgreSQL 18, and an older one would fail the statement, not refuse the query.)
+// window function stands in no FROM.
 //
 //   1. the rows of the window, with what the selector reads of them and of the
 //      frame, and the array;

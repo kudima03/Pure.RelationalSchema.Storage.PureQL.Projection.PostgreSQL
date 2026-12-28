@@ -12,9 +12,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // Standard with the full mappings and the final sigma, which PostgreSQL 18
 // computes in the collation pg_unicode_fast: with the data of Unicode 16.0, the
 // interpreter's (UnicodeCaseData), for every code point and around every sigma.
-// An older server has no such collation and fails the statement. A newer one has
-// newer data, and maps the few code points a later version assigned or gave a
-// mapping, which the interpreter keeps: PostgreSQL 19 has that of Unicode 17.0.
+// A newer server has newer data, and maps the few code points a later version
+// assigned or gave a mapping, which the interpreter keeps: PostgreSQL 19 has that
+// of Unicode 17.0.
 // The specification leaves the version open, and a statement cannot ask for it.
 //
 // removeDiacritics is the interpreter's own definition written in SQL: the

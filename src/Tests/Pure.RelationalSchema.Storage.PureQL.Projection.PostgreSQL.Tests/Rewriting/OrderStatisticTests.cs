@@ -354,6 +354,23 @@ public sealed class OrderStatisticTests
                     .Expression
             )
         );
+        Assert.DoesNotContain(
+            year,
+            Rewritten(
+                Groups<DateTime>()
+                    .Select(group =>
+                        PureQLAggregates.Median(
+                            group.Select(row =>
+                                (DateTime?)
+                                    PostgreSqlTimeZone
+                                        .FirstInstant(row.AddDays(1), "Asia/Tokyo")
+                                        .UtcDateTime
+                            )
+                        )
+                    )
+                    .Expression
+            )
+        );
     }
 
     private static Expression Over(

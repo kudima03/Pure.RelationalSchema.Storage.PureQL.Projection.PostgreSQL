@@ -455,8 +455,7 @@ internal sealed class OrderStatistic
                 )
             );
 
-    // The microseconds between are counted from the days and the times: PostgreSQL 13
-    // gives those of an interval in double precision, which holds them for 285 years.
+    // The microseconds between are counted in integers, from the days and the times.
     private static LambdaExpression Instants { get; } =
         (DateTime below, DateTime above, decimal part) =>
             below.Add(
