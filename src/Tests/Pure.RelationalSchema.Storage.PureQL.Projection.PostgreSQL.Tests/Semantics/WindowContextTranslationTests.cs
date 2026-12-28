@@ -272,20 +272,12 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
 
     // The aggregates PostgreSQL has no window form for, or computes
     // otherwise, run in memory.
-    [Theory]
-    [InlineData("countDistinct", "integer", false)]
-    [InlineData("median", "decimal", true)]
-    public void AggregateWithoutAWindowFormRunsInMemory(
-        string aggregate,
-        string type,
-        bool nullable
-    )
+    [Fact]
+    public void AggregateWithoutAWindowFormRunsInMemory()
     {
         string window =
-            "{\"operator\": \""
-            + aggregate
-            + "\", \"type\": "
-            + Type(type, nullable)
+            "{\"operator\": \"countDistinct\", \"type\": "
+            + Type("integer")
             + ", \"selector\": "
             + Field("n")
             + ", \"over\": {\"partitionBy\": ["
@@ -308,9 +300,8 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
               "select": [
                 {"alias": "id", "expression": {{Field("id")}}},
                 {"alias": "rank", "expression": {{Function("rank", ByGroup)}}},
-                {"alias": "median", "expression": {"operator": "median", "type": {{Type(
-                "decimal",
-                true
+                {"alias": "distinct", "expression": {"operator": "countDistinct", "type": {{Type(
+                "integer"
             )}}, "selector": {{Field("amount")}}, "over": {"partitionBy": [{{Field(
                 "grp"
             )}}]} } }

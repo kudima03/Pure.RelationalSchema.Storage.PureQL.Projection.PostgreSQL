@@ -28,12 +28,21 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
     // What the lambdas read, each under the name that stands for it.
     private readonly List<(ParameterExpression Name, Expression Value)> _values = [];
 
+    public IReadOnlyList<(ParameterExpression Name, Expression Value)> Values => _values;
+
     public bool IsEmpty => _values.Count == 0;
 
     // Whether rows are those of the group or of the window's frame.
     public bool Holds(Expression rows)
     {
         return Root(rows) is ParameterExpression root && _parameters.Contains(root);
+    }
+
+    // Whether rows are those of the frame of a window.
+    public static bool IsOfFrame(Expression rows)
+    {
+        return Root(rows) is ParameterExpression { Type: { IsGenericType: true } root }
+            && root.GetGenericTypeDefinition() == typeof(PostgreSqlWindow<>);
     }
 
     // The name of a value the lambdas read, one for the same value.
@@ -59,7 +68,7 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
     {
         IReadOnlyList<Expression> reading = [.. bodies.Select(Visit)!];
 
-        if (_parameters.Any(parameter => reading.Any(body => Reads.In(body, parameter))))
+        if (reading.Any(IsRead))
         {
             return null;
         }
@@ -76,6 +85,12 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
             Expression.Lambda(values, _parameters),
             [.. reading.Select(body => Expression.Lambda(replaced.Visit(body), row))]
         );
+    }
+
+    // Whether an expression reads the group or the window, or its row, still.
+    public bool IsRead(Expression node)
+    {
+        return _parameters.Any(parameter => Reads.In(node, parameter));
     }
 
     protected override Expression VisitParameter(ParameterExpression node)
@@ -127,7 +142,7 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
     }
 
     // The items as one tuple, of tuples where they are more than seven.
-    private static Expression Tuple(IReadOnlyList<Expression> items)
+    public static Expression Tuple(IReadOnlyList<Expression> items)
     {
         IReadOnlyList<Expression> row = items;
 
@@ -157,7 +172,7 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
     }
 
     // The items of a tuple Tuple built, in their order.
-    private static IEnumerable<Expression> Fields(Expression tuple, int count)
+    public static IEnumerable<Expression> Fields(Expression tuple, int count)
     {
         int size = 1;
 

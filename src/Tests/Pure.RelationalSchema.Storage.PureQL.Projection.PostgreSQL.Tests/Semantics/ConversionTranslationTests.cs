@@ -653,31 +653,27 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
         }
     }
 
-    // The terms of an aggregate and whether its text is written in PostgreSQL:
-    // but for the median, which it computes in double precision.
-    public static TheoryData<string, string, bool> Aggregates =>
+    // The terms of an aggregate whose text is written in PostgreSQL.
+    public static TheoryData<string, string> Aggregates =>
         new()
         {
-            { "sum", Amount("left"), true },
-            { "sum", Product, true },
-            { "sum", Seventh, true },
-            { "average", Amount("left"), true },
-            { "average", Product, true },
-            { "average", Seventh, true },
-            { "min", Amount("left"), true },
-            { "min", Product, true },
-            { "min", Seventh, true },
-            { "max", Product, true },
-            { "median", Amount("left"), false },
+            { "sum", Amount("left") },
+            { "sum", Product },
+            { "sum", Seventh },
+            { "average", Amount("left") },
+            { "average", Product },
+            { "average", Seventh },
+            { "min", Amount("left") },
+            { "min", Product },
+            { "min", Seventh },
+            { "max", Product },
+            { "median", Amount("left") },
+            { "median", Product },
         };
 
     [Theory]
     [MemberData(nameof(Aggregates))]
-    public void AggregateIsWrittenAsTheSpecificationComputesIt(
-        string name,
-        string term,
-        bool exact
-    )
+    public void AggregateIsWrittenAsTheSpecificationComputesIt(string name, string term)
     {
         string aggregate = Op(name, "decimal", false, ("selector", term));
         string rounded = Op(
@@ -712,7 +708,7 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
                 }
                 """
             ),
-            Execution(exact)
+            QueryExecution.Translated
         );
     }
 
@@ -728,11 +724,6 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
               ]
             }
             """;
-    }
-
-    private static QueryExecution Execution(bool translated)
-    {
-        return translated ? QueryExecution.Translated : QueryExecution.InMemory;
     }
 
     private static PureQLQuery Read(string type)
