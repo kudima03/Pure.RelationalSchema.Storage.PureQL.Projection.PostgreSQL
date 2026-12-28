@@ -273,8 +273,31 @@ internal sealed class WindowPlan
         return value is NewExpression tuple && Tuples.Is(tuple.Type)
                 ? tuple.Update(tuple.Arguments.Select(item => Under(condition, item)))
             : Fallible.Is(value)
-                ? Expression.Condition(condition, value, Expression.Default(value.Type))
+                ? Expression.Condition(
+                    condition,
+                    InCalendar(value),
+                    Expression.Default(value.Type)
+                )
             : value;
+    }
+
+    // A date or a datetime that is computed, which fails beyond the years 0001 to
+    // 9999 where the function only compares it too: PostgreSQL's go on.
+    public static Expression InCalendar(Expression value)
+    {
+        Type type = IsNullable(value.Type)
+            ? value.Type
+            : typeof(Nullable<>).MakeGenericType(value.Type);
+
+        return
+            Fallible.Is(value) && OrderStatistic.Within(type) is LambdaExpression within
+            ? Converted(Shape.Of(within, Converted(value, type)), value.Type)
+            : value;
+    }
+
+    private static Expression Converted(Expression value, Type type)
+    {
+        return value.Type == type ? value : Expression.Convert(value, type);
     }
 
     private LambdaExpression? Guarded(LambdaExpression? keys)

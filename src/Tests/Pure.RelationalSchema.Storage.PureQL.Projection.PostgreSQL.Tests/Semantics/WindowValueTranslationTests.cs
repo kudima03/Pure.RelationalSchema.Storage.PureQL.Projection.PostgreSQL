@@ -133,6 +133,51 @@ public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
         }
     }
 
+    // A date moved beyond the year 9999 or before the year 1, where PostgreSQL's go
+    // on, fails the query also where it is only compared, and not where the predicate
+    // drops its row.
+    [Theory]
+    [InlineData("dateAddDays", "day", "days", 1)]
+    [InlineData("dateAddDays", "day", "days", -1)]
+    [InlineData("datetimeAddMonths", "at", "months", 1)]
+    [InlineData("datetimeAddMonths", "at", "months", -1)]
+    public void DateBeyondTheCalendarFails(
+        string operation,
+        string field,
+        string amount,
+        int by
+    )
+    {
+        string over =
+            "\"over\": "
+            + Written("{" + Keys + ", \"frame\": {\"preceding\": 1, \"following\": 1}}");
+        string moved = Operation(
+            operation,
+            Type(field == "day" ? "date" : "datetime", true),
+            $"\"operand\": {Field(field)}, \"{amount}\": {Literal("integer", $"{by}")}"
+        );
+        string within =
+            $"\"predicate\": {Operation("lessThan", Type("boolean"), $"\"left\": {Field("id")}, \"right\": {Literal("integer", "4")}")}, ";
+        string ordered =
+            $"\"selector\": {Field("grp")}, \"orderBy\": [{{\"expression\": {moved}}}, {Written("KEY(id)")}], ";
+
+        foreach (
+            (string name, string type, string operands) in new[]
+            {
+                ("countDistinct", Type("integer"), $"\"selector\": {moved}, "),
+                ("first", Type("string", true), ordered),
+                ("last", Type("string", true), ordered),
+            }
+        )
+        {
+            Translation.Fails(_database, Valued(Operation(name, type, operands + over)));
+            _ = Translation.Translated(
+                _database,
+                Valued(Operation(name, type, operands + within + over))
+            );
+        }
+    }
+
     // The two sides of such a range hold values of each other's.
     [Fact]
     public void DistinctValuesOfARangeOfTwoUnitsAreCountedInMemory()

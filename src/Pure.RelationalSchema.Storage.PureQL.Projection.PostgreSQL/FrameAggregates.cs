@@ -314,18 +314,21 @@ internal sealed class FrameAggregates(
     // A sort key, computed only for the rows sorted where it may fail.
     private Sort Guarded(Expression? kept, Sort sort)
     {
-        return kept is null || !Fallible.Is(sort.Key.Body)
-            ? sort
-            : sort with
-            {
-                Key = plan.Of(
-                    Expression.Condition(
-                        kept,
-                        Shape.Of(sort.Key, row),
-                        Expression.Default(sort.Key.ReturnType)
-                    )
-                ),
-            };
+        if (!Fallible.Is(sort.Key.Body))
+        {
+            return sort;
+        }
+
+        Expression key = WindowPlan.InCalendar(Shape.Of(sort.Key, row));
+
+        return sort with
+        {
+            Key = plan.Of(
+                kept is null
+                    ? key
+                    : Expression.Condition(kept, key, Expression.Default(key.Type))
+            ),
+        };
     }
 
     // A value beside each row, held by a name unless it is one already.
@@ -339,12 +342,10 @@ internal sealed class FrameAggregates(
     // The value of a row an aggregate counts, or null for a row it does not.
     private static Expression Counted(Values values)
     {
-        Expression value = WindowPlan.IsNullable(values.Value.Type)
-            ? values.Value
-            : Expression.Convert(
-                values.Value,
-                typeof(Nullable<>).MakeGenericType(values.Value.Type)
-            );
+        Expression read = WindowPlan.InCalendar(values.Value);
+        Expression value = WindowPlan.IsNullable(read.Type)
+            ? read
+            : Expression.Convert(read, typeof(Nullable<>).MakeGenericType(read.Type));
 
         return values.Kept is null
             ? value
