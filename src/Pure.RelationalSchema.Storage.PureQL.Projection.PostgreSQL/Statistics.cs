@@ -63,17 +63,11 @@ internal sealed class Statistics : ExpressionVisitor
 
     private static ConstantExpression One { get; } = Expression.Constant(1);
 
-    // Whether the tree adds to dates, so that one may be beyond the calendar.
-    private readonly bool _moves;
-
-    private Statistics(bool moves)
-    {
-        _moves = moves;
-    }
+    private Statistics() { }
 
     public static Expression Rewritten(Expression tree)
     {
-        return Found.In(tree) ? new Statistics(Moved.In(tree)).Visit(tree) : tree;
+        return Found.In(tree) ? new Statistics().Visit(tree) : tree;
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -315,17 +309,15 @@ internal sealed class Statistics : ExpressionVisitor
     private Expression Ordered(
         MethodCallExpression node,
         OrderStatistic statistic,
-        Expression rows
+        Expression values
     )
     {
-        Expression values = _moves ? OrderStatistic.InCalendar(rows) : rows;
-
-        return OrderStatistic.Constant(rows) is Expression constant ? constant
+        return OrderStatistic.Constant(values) is Expression constant ? constant
             : values.Type.IsAssignableTo(typeof(IQueryable)) ? statistic.Over(values)
             : _frame is not null && _named?.Holds(values) == true
                 ? _frame.Name(statistic, values)
             : Named.IsOfFrame(values)
-                ? node.Update(null, [rows, .. node.Arguments.Skip(1)])
+                ? node.Update(null, [values, .. node.Arguments.Skip(1)])
             : statistic.Read([
                 .. statistic
                     .Values(values)
@@ -423,34 +415,6 @@ internal sealed class Statistics : ExpressionVisitor
                 node is MethodCallExpression call
                 && (IsStatistic(call) || OrderStatistic.Of(call) is not null);
             return _found ? node : base.Visit(node);
-        }
-    }
-
-    // Whether a tree adds to a date or a datetime, otherwise than in a function of a
-    // time zone, which fails for a result beyond the calendar itself (Zones).
-    private sealed class Moved : ExpressionVisitor
-    {
-        private bool _found;
-
-        public static bool In(Expression tree)
-        {
-            Moved moved = new();
-            _ = moved.Visit(tree);
-            return moved._found;
-        }
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.DeclaringType == typeof(PostgreSqlTimeZone))
-            {
-                return node;
-            }
-
-            _found |=
-                node.Method.DeclaringType is Type type
-                && (type == typeof(DateOnly) || type == typeof(DateTime))
-                && node.Method.Name.StartsWith("Add", StringComparison.Ordinal);
-            return base.VisitMethodCall(node);
         }
     }
 }

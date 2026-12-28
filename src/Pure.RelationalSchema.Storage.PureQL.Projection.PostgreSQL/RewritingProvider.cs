@@ -38,7 +38,11 @@ internal sealed class RewritingProvider(IQueryProvider origin) : IQueryProvider
     {
         return Cells.Rounded(
             LocalMonths.Rewritten(
-                Statistics.Rewritten(Aggregates.Evaluated(Rewriter.Rewritten(expression)))
+                Statistics.Rewritten(
+                    GroupCalendar.Deferred(
+                        Aggregates.Evaluated(Rewriter.Rewritten(expression))
+                    )
+                )
             )
         );
     }

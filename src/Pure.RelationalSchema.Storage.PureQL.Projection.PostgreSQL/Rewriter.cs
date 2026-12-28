@@ -215,6 +215,7 @@ internal sealed class Rewriter : ExpressionVisitor
                 ?? Recursion.Rewritten(call)
                 ?? Functions.Rewritten(call)
                 ?? Zones.Rewritten(call)
+                ?? Calendar.Rewritten(call)
                 ?? call;
     }
 }

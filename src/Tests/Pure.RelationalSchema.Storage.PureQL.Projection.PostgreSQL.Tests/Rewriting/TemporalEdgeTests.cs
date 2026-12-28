@@ -13,6 +13,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // as SQL).
 public sealed class TemporalEdgeTests
 {
+    // What keeps a date that is moved in the calendar (Calendar).
+    private const string Held =
+        ".AddDays(2142110009).AddDays(-2143831435).AddDays(1721426)";
+
     public static TheoryData<Expression<Func<Values, object>>, string> Nested =>
         new()
         {
@@ -68,8 +72,8 @@ public sealed class TemporalEdgeTests
             },
             {
                 v => PureQLTime.StartOfMonth(v.Date.AddDays(v.Days)),
-                "(object)new DateOnly(v.Date.AddDays(v.Days).Year,"
-                    + " v.Date.AddDays(v.Days).Month, 1)"
+                $"(object)new DateOnly(v.Date.AddDays(v.Days){Held}.Year,"
+                    + $" v.Date.AddDays(v.Days){Held}.Month, 1)"
             },
         };
 
