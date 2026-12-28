@@ -317,9 +317,6 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
 
     public static TheoryData<string> Kept =>
         [
-            Unary("upper", "string", false, "label"),
-            Unary("lower", "string", false, "label"),
-            Unary("foldCase", "string", false, "label"),
             Op(
                 "matchesRegex",
                 "boolean",

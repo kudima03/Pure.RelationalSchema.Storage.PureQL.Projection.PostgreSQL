@@ -13,7 +13,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, Conversions, Numbers, Temporal):
+// Rewritten (Text, UnicodeText, Conversions, Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
@@ -27,6 +27,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - padStart and padEnd to a length that is a literal or a parameter, of 1000
 //   at most, with a fill that reads no row: a part of the padding, which is
 //   written in the statement.
+// - upper, lower and foldCase: UPPER, LOWER and CASEFOLD in the collation of
+//   Unicode's full mappings (PostgreSQL 18); removeDiacritics: NORMALIZE, the
+//   nonspacing marks taken out, and NORMALIZE again (UnicodeText).
 // - asString of an integer and of a uuid: their text in PostgreSQL, which is
 //   the literal's spelling.
 // - asString of a boolean, a date, a time and a datetime: written from their
@@ -53,11 +56,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   in the interpreter's tree.
 //
 // Left as they are, so they run in memory:
-// - upper, lower, foldCase, removeDiacritics: PostgreSQL maps case by the
-//   collation of the database, not by Unicode's full mappings, and has no
-//   case folding or diacritics removal; the regular expressions: PostgreSQL's
-//   dialect is another; trim with a computed removable or one of several
-//   code points, which is no set of characters; splitPart, repeat, reverse,
+// - the regular expressions: PostgreSQL's dialect is another; trim with a
+//   computed removable or one of several code points, which is no set of
+//   characters; splitPart, repeat, reverse,
 //   and padStart and padEnd to a computed length or with a computed fill:
 //   SPLIT_PART, REPEAT, REVERSE and LPAD have no shape the translator
 //   renders.
@@ -166,6 +167,14 @@ internal static class Functions
                 typeof(string)
             )
         ] = Text.Replace,
+        [Key(typeof(PureQLText), nameof(PureQLText.Upper), typeof(string))] =
+            UnicodeText.Upper,
+        [Key(typeof(PureQLText), nameof(PureQLText.Lower), typeof(string))] =
+            UnicodeText.Lower,
+        [Key(typeof(PureQLText), nameof(PureQLText.FoldCase), typeof(string))] =
+            UnicodeText.FoldCase,
+        [Key(typeof(PureQLText), nameof(PureQLText.RemoveDiacritics), typeof(string))] =
+            UnicodeText.RemoveDiacritics,
         [
             Key(
                 typeof(PureQLConversions),
