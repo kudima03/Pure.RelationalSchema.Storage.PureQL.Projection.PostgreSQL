@@ -13,12 +13,17 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // functions take non-null operands and the tree lifts them, so the shapes do
 // not either.
 //
-// Rewritten (Text, Numbers, Dates and times):
+// Rewritten (Text, Conversions, Numbers, Temporal):
 // - length: LENGTH, the number of code points; position without start:
 //   STRPOS, from 1, 0 when absent and 1 for an empty pattern; replace:
 //   REPLACE, which leaves the operand as it is for an empty pattern.
 // - asString of an integer and of a uuid: their text in PostgreSQL, which is
 //   the literal's spelling.
+// - asString of a boolean, a date, a time and a datetime: written from their
+//   parts, as a cast follows the session's settings. That of a decimal is
+//   rewritten before (Decimals), with the arithmetic of its operand.
+// - as... and tryAs... of a string: a cast where the text is the literal of the
+//   type in its one spelling (Spelling), as a cast accepts others too.
 // - modulo and integerDivide: PostgreSQL's numeric % is the exact remainder
 //   of the quotient truncated toward zero, and an exact multiple of the
 //   divisor divides exactly; bigint % -1 is 0.
@@ -38,10 +43,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   padStart, padEnd, repeat, reverse and concatWith: their PostgreSQL
 //   functions differ at the edges (sets of characters, negative positions,
 //   truncation, errors) or have no BCL shape the translator renders.
-// - asString of a decimal, a boolean, a date, a time or a datetime, which
-//   PostgreSQL writes otherwise (trailing zeros, its date style), and every
-//   reading of text (as..., tryAs...), whose casts accept spellings the
-//   specification rejects.
+// - asString of a decimal whose digits are not the specification's and cannot
+//   be computed again (Decimals).
 // - powers, roots, logarithms and trigonometry, correctly rounded to 28
 //   digits in the specification and computed by PostgreSQL to fewer.
 // - round and truncate with computed digits, and the parts and periods of a
@@ -88,6 +91,132 @@ internal static class Functions
                 typeof(Guid)
             )
         ] = Text.Written,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(bool)
+            )
+        ] = Conversions.Boolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(DateOnly)
+            )
+        ] = Conversions.Date,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(TimeOnly)
+            )
+        ] = Conversions.Time,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsString),
+                typeof(DateTime)
+            )
+        ] = Conversions.Datetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsInteger),
+                typeof(string)
+            )
+        ] = Conversions.AsInteger,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsInteger),
+                typeof(string)
+            )
+        ] = Conversions.AsInteger,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDecimal),
+                typeof(string)
+            )
+        ] = Conversions.AsDecimal,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDecimal),
+                typeof(string)
+            )
+        ] = Conversions.AsDecimal,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsBoolean),
+                typeof(string)
+            )
+        ] = Conversions.AsBoolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsBoolean),
+                typeof(string)
+            )
+        ] = Conversions.AsBoolean,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDate),
+                typeof(string)
+            )
+        ] = Conversions.AsDate,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDate),
+                typeof(string)
+            )
+        ] = Conversions.AsDate,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsTime),
+                typeof(string)
+            )
+        ] = Conversions.AsTime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsTime),
+                typeof(string)
+            )
+        ] = Conversions.AsTime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsDatetime),
+                typeof(string)
+            )
+        ] = Conversions.AsDatetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsDatetime),
+                typeof(string)
+            )
+        ] = Conversions.AsDatetime,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.AsUuid),
+                typeof(string)
+            )
+        ] = Conversions.AsUuid,
+        [
+            Key(
+                typeof(PureQLConversions),
+                nameof(PureQLConversions.TryAsUuid),
+                typeof(string)
+            )
+        ] = Conversions.AsUuid,
         [Key(typeof(PureQLMath), nameof(PureQLMath.Modulo), typeof(long), typeof(long))] =
             Numbers.Modulo,
         [

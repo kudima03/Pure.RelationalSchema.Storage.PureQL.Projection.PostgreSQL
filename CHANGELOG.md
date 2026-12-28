@@ -5,6 +5,12 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `asString` of a `boolean`, a `date`, a `time`, a `datetime` and a `decimal`, and every reading of text (`asInteger`, `asDecimal`, `asBoolean`, `asDate`, `asTime`, `asDatetime`, `asUuid` and their `tryAs...`) run in PostgreSQL, with exactly the interpreter's result whatever the settings of the session. A text is cast only where it is the one spelling of its type's literal. The arithmetic a decimal's text is made of is computed again and rounded to 28 digits at every operation, as the specification does; where that cannot be done (a quotient a subquery computed, very deep arithmetic) the query still runs in memory. Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, 139 are still refused, where 148 were.
+
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 
 ### Changed
