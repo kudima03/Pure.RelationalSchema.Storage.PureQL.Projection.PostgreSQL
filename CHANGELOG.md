@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `round` of a decimal to `digits` a row computes is read where the value has many digits before the point: `round(12345678901234.56789012345678, 10)` failed with an `OverflowException`.
 - A query of more than about ten window functions runs in PostgreSQL, also under a filter over them: the columns of its rows were named by paths that share the 63 characters PostgreSQL keeps of a name, and the query ran in memory.
 - A window function that may fail, read under a check of its own value for null, runs in PostgreSQL: every row evaluates it in the check.
+- `round` and `truncate` whose `digits` read no row and fail (`modulo(1, 0)`, `asInteger("x")`) are an error only where a row evaluates them: the query failed also where none does.
 
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 

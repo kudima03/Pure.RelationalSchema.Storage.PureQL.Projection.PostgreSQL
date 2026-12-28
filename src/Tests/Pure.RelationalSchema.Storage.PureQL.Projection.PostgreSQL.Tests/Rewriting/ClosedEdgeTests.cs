@@ -143,6 +143,21 @@ public sealed class ClosedEdgeTests
         );
     }
 
+    // What an operation of the specification throws, whatever its type.
+    [Fact]
+    public void ExpressionThatFailsHasNoValue()
+    {
+        Expression<Func<long>> remainder = () => PureQLMath.Modulo(1L, 0L);
+        Expression<Func<long>> product = () => checked(Largest * 2L);
+        Expression<Func<long>> text = () => PureQLConversions.AsInteger("x");
+        Expression<Func<long>> refused = () => Refusing();
+
+        Assert.False(Closed.TryValue(remainder.Body, out long _));
+        Assert.False(Closed.TryValue(product.Body, out long _));
+        Assert.False(Closed.TryValue(text.Body, out long _));
+        Assert.False(Closed.TryValue(refused.Body, out long _));
+    }
+
     // The markers take their frame, buckets and offset as values; a window
     // whose frame or function reads a row has none, and stays as it is (it
     // runs in memory), in this test and the next two.
@@ -246,6 +261,13 @@ public sealed class ClosedEdgeTests
             call.Arguments[4],
             Expression.Quote(result)
         );
+    }
+
+    private static readonly long Largest = long.MaxValue;
+
+    private static long Refusing()
+    {
+        throw new NotSupportedException();
     }
 
     private sealed class Holder

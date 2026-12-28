@@ -20,9 +20,11 @@ internal static class Closed
     }
 
     // The value of an expression that has one. An expression that reads a
-    // parameter has none, and neither has the Value of a nullable that is
-    // null, as the interpreter reads a null query parameter under a null
-    // check of its own: what takes the value then stays as it is.
+    // parameter has none, and neither has one that fails: the Value of a
+    // nullable that is null, as the interpreter reads a null query parameter
+    // under a null check of its own, or an operation of the specification
+    // (modulo(1, 0), asInteger("x")), which is an error only where a row
+    // evaluates it. What takes the value then stays as it is.
     public static bool TryValue<T>(
         Expression expression,
         [NotNullWhen(true)] out T? value
@@ -40,7 +42,7 @@ internal static class Closed
             value = Value<T>(expression);
             return value is not null;
         }
-        catch (InvalidOperationException)
+        catch (Exception)
         {
             return false;
         }
