@@ -28,10 +28,14 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // that into the selector (window => (window.Row, condition ? aggregate :
 // null)), and so does the SQL, as CASE; but PostgreSQL computes a window
 // function for every row of the query before any CASE reads it, with the
-// expressions it aggregates. So where the selector reads the frame in a part
-// that not every row evaluates, what PostgreSQL computes per row of the frame
-// (a selector, a predicate, the operand of previous or next) must be unable
-// to fail (Fallible); otherwise the window stays as it is, and a row that
+// expressions it aggregates. The interpreter writes the function it computes
+// under one condition on the row, so what may fail (Fallible) is computed for the
+// rows in the frame of one that meets it only (WindowPlan), and what is read in
+// one other row, by first, last, previous and next, from the parts of it that
+// cannot (Parts). Where the selector reads the frame in a part of that value
+// which not every row evaluates, what PostgreSQL computes per row of the frame (a
+// selector, a predicate) must be unable to fail; otherwise the window stays as it
+// is, and a row that
 // does not evaluate a division by zero does not fail the query. A function
 // every row evaluates too, as the mean of dates a check for null reads before
 // it is rounded, is computed for every row by the specification as well.
@@ -43,7 +47,10 @@ internal sealed class WindowFunctions : ExpressionVisitor
 
     private readonly Window _over;
 
-    private readonly bool _partition;
+    private readonly WindowPlan _plan;
+
+    // The value of a function only some rows reach, or none.
+    private readonly ConditionalExpression? _reached;
 
     // The windows first and last are read from beside the one they are over.
     private readonly List<Window> _sorted = [];
@@ -56,37 +63,62 @@ internal sealed class WindowFunctions : ExpressionVisitor
     // Whether the part being visited is one not every row evaluates.
     private bool _lazy;
 
+    // Whether the part being visited is computed only for the rows it is needed
+    // for (WindowPlan).
+    private bool _planned;
+
     private WindowFunctions(
         ParameterExpression origin,
         ParameterExpression row,
         Window over,
-        bool partition
+        WindowPlan plan,
+        ConditionalExpression? reached
     )
     {
         _origin = origin;
         _row = row;
         _over = over;
-        _partition = partition;
+        _plan = plan;
+        _reached = reached;
     }
 
     private ParameterExpression Over => _over.Parameter;
 
     // The selector over the marker's window, and over the windows sorted by
-    // first and last, or null; partition says the frame is the whole
+    // first and last, or null; the plan says whether the frame is the whole
     // partition, which percentRank and cumulativeDistribution count the rows
-    // of, and first and last take one of.
+    // of, and first and last take one of, and holds what is computed before.
     public static Expression? Rewritten(
         LambdaExpression selector,
         ParameterExpression row,
         Window over,
-        bool partition,
+        WindowPlan plan,
         out IReadOnlyList<Window> sorted
     )
     {
-        WindowFunctions functions = new(selector.Parameters[0], row, over, partition);
+        WindowFunctions functions = new(
+            selector.Parameters[0],
+            row,
+            over,
+            plan,
+            plan.Reached is null ? null : Reached(selector)
+        );
         Expression body = functions.Visit(selector.Body);
         sorted = functions._sorted;
         return functions._kept ? null : body;
+    }
+
+    // The value of a window function under if, coalesce, and or or, as the
+    // interpreter writes it, window => (window.Row, reaching ? value : default)
+    // with a condition on the row, or null.
+    public static ConditionalExpression? Reached(LambdaExpression selector)
+    {
+        return
+            selector.Body is NewExpression { Arguments: [_, ConditionalExpression value] }
+            && !Reading.OfWindow(value.Test, selector.Parameters[0])
+            && !Reading.OfWindow(value.IfFalse, selector.Parameters[0])
+            ? value
+            : null;
     }
 
     // rows.Sum(selector) of decimals.
@@ -128,17 +160,17 @@ internal sealed class WindowFunctions : ExpressionVisitor
                 return Function(nameof(PostgreSqlWindows.DenseRank));
             // Without an order every row is a peer of every other.
             case nameof(PureQLWindow<>.PercentRank)
-                when _partition && _over.Order is null:
+                when _plan.IsPartition && _over.Order is null:
                 return Expression.Constant(0m);
             case nameof(PureQLWindow<>.CumulativeDistribution)
-                when _partition && _over.Order is null:
+                when _plan.IsPartition && _over.Order is null:
                 return Expression.Constant(1m);
-            case nameof(PureQLWindow<>.PercentRank) when _partition:
+            case nameof(PureQLWindow<>.PercentRank) when _plan.IsPartition:
                 return Ratio(
                     Expression.Subtract(Function(nameof(PostgreSqlWindows.Rank)), One),
                     Expression.Subtract(Rows(), One)
                 );
-            case nameof(PureQLWindow<>.CumulativeDistribution) when _partition:
+            case nameof(PureQLWindow<>.CumulativeDistribution) when _plan.IsPartition:
                 return Ratio(Peers(), Rows());
             default:
                 _kept = true;
@@ -162,10 +194,21 @@ internal sealed class WindowFunctions : ExpressionVisitor
 
     private Expression Function(MethodCallExpression node)
     {
-        // An average Decimals has not divided exactly is one of doubles.
+        // An average Decimals has not divided exactly is one of doubles, and
+        // the interpreter reads the rows of any and all only up to the one that
+        // decides them, where PostgreSQL reads every row.
         if (
             node.Method.DeclaringType == typeof(Enumerable)
-            && node.Method.Name == nameof(Enumerable.Average)
+            && (
+                node.Method.Name == nameof(Enumerable.Average)
+                || (
+                    _planned
+                    && node.Method.Name
+                        is nameof(Enumerable.Any)
+                            or nameof(Enumerable.All)
+                    && Fallible.Is(node)
+                )
+            )
         )
         {
             return Kept(node);
@@ -212,14 +255,15 @@ internal sealed class WindowFunctions : ExpressionVisitor
 
     // first and last, rows.OrderBy(...).Select(value).FirstOrDefault(), of
     // the frame's own rows; null for any other call, and for an order the
-    // rows of the frame are not in.
+    // rows of the frame are not in. The interpreter leaves out a key that reads no
+    // row, so there may be no order, and any row of the frame is then the first.
     private Expression? First(MethodCallExpression node)
     {
         if (
             node.Method.DeclaringType != typeof(Enumerable)
             || node.Method.Name != nameof(Enumerable.FirstOrDefault)
             || !Selected(node, out Expression? rows, out LambdaExpression? selector)
-            || Sort.Of(rows, out Expression root) is not { Count: > 0 } order
+            || Sort.Of(rows, out Expression root) is not { } order
             || root is not MemberExpression { Member.Name: nameof(PureQLWindow<>.Rows) }
         )
         {
@@ -238,7 +282,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return Valued(nameof(PostgreSqlWindows.LastValue), _over, selector);
         }
 
-        if (!_partition)
+        if (!_plan.IsPartition)
         {
             return null;
         }
@@ -276,23 +320,42 @@ internal sealed class WindowFunctions : ExpressionVisitor
         return rows is not null && selector is not null;
     }
 
-    private MethodCallExpression Valued(
-        string name,
-        Window window,
-        LambdaExpression selector
+    private Expression Valued(string name, Window window, LambdaExpression selector)
+    {
+        return Part(
+            selector,
+            part =>
+                Expression.Call(
+                    typeof(PostgreSqlWindows),
+                    name,
+                    [_row.Type, part.ReturnType],
+                    window.Parameter,
+                    Visit(part)
+                )
+        );
+    }
+
+    // What a function reads in another row, computed there, or, where not every
+    // row evaluates it, from the parts of it that cannot fail.
+    private Expression Part(
+        LambdaExpression selector,
+        Func<LambdaExpression, Expression> read
     )
     {
-        return Expression.Call(
-            typeof(PostgreSqlWindows),
-            name,
-            [_row.Type, selector.ReturnType],
-            window.Parameter,
-            Visit(selector)
-        );
+        return _lazy || _planned ? Parts.Read(selector, read) : read(selector);
     }
 
     protected override Expression VisitConditional(ConditionalExpression node)
     {
+        if (node == _reached)
+        {
+            Expression test = Visit(node.Test);
+            _planned = true;
+            Expression reached = Visit(node.IfTrue);
+            _planned = false;
+            return node.Update(test, reached, Visit(node.IfFalse));
+        }
+
         if (
             node.Test
                 is not MethodCallExpression
@@ -305,10 +368,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return node.Update(Visit(node.Test), Later(node.IfTrue), Later(node.IfFalse));
         }
 
-        if (
-            !Shift(has, out long shift)
-            || (_lazy && (Fallible.Is(node.IfTrue) || Fallible.Is(node.IfFalse)))
-        )
+        if (!Shift(has, out long shift))
         {
             return Kept(node);
         }
@@ -317,7 +377,31 @@ internal sealed class WindowFunctions : ExpressionVisitor
         Expression? value = Shifted.Rewritten(node.IfTrue, _origin, shift, other);
         Expression fallback = Visit(node.IfFalse);
 
-        return value is null ? Kept(node) : Neighbour(shift, value, other, fallback);
+        // PostgreSQL computes the operand and the default for every row: where
+        // not every row evaluates them, they are computed from what LAG or LEAD
+        // reads, and only under the CASE they are read in.
+        return value is null ? Kept(node)
+            : (_lazy || _planned) && (Fallible.Is(value) || Fallible.Is(fallback))
+                ? Expression.Condition(
+                    Neighbour(
+                        shift,
+                        Expression.Constant(true),
+                        other,
+                        Expression.Constant(false)
+                    ),
+                    Parts.Read(
+                        Expression.Lambda(value, other),
+                        part =>
+                            Neighbour(
+                                shift,
+                                part.Body,
+                                part.Parameters[0],
+                                Expression.Default(part.ReturnType)
+                            )
+                    ),
+                    fallback
+                )
+            : Neighbour(shift, value, other, fallback);
     }
 
     // The shift of window.Has(shift), false for one LAG and LEAD do not take:
@@ -368,7 +452,17 @@ internal sealed class WindowFunctions : ExpressionVisitor
     // What an aggregate of the frame computes for each of its rows.
     protected override Expression VisitLambda<T>(Expression<T> node)
     {
-        return _lazy && Fallible.Is(node.Body) ? Kept(node) : base.VisitLambda(node);
+        if (_lazy)
+        {
+            return Fallible.Is(node.Body) ? Kept(node) : base.VisitLambda(node);
+        }
+
+        // The lambdas inside an operand are computed where it is.
+        bool planned = _planned;
+        _planned = false;
+        Expression body = Visit(node.Body);
+        _planned = planned;
+        return node.Update(planned ? _plan.Operand(body) : body, node.Parameters);
     }
 
     // A part of the selector that not every row evaluates.
@@ -484,6 +578,34 @@ internal sealed class WindowFunctions : ExpressionVisitor
         protected override Expression VisitParameter(ParameterExpression node)
         {
             _other |= node == origin;
+            return node;
+        }
+    }
+
+    // Whether an expression reads a window but for its current row.
+    private sealed class Reading(ParameterExpression window) : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool OfWindow(Expression node, ParameterExpression window)
+        {
+            Reading reading = new(window);
+            _ = reading.Visit(node);
+            return reading._found;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            return
+                node.Expression == window
+                && node.Member.Name == nameof(PureQLWindow<>.Row)
+                ? node
+                : base.VisitMember(node);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= node == window;
             return node;
         }
     }

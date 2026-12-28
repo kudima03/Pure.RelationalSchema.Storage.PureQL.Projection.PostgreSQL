@@ -34,8 +34,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // the rows may be none; one whose selector reads a query is kept.
 //
 // A subquery an operand is in (Contains) runs once, before the query,
-// whatever reads it (specification, Evaluation). A window is left as it is
-// by WindowFunctions under the same rule.
+// whatever reads it (specification, Evaluation). What a window computes for a
+// row that does not evaluate it is WindowFunctions' to guard.
 internal sealed class Aggregates : ExpressionVisitor
 {
     private static readonly MethodInfo Where = typeof(Enumerable)
@@ -507,7 +507,7 @@ internal sealed class Aggregates : ExpressionVisitor
     }
 
     // Whether an expression reads a parameter.
-    private sealed class Reading(ParameterExpression parameter) : ExpressionVisitor
+    internal sealed class Reading(ParameterExpression parameter) : ExpressionVisitor
     {
         private bool _found;
 

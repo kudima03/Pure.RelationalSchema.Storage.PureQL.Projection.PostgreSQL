@@ -89,20 +89,48 @@ internal static class Windows
             .. Frames
                 .Of(frame, ordered, key?.ReturnType)
                 .Clauses()
-                .Select(clause => new Window(
-                    Expression.Parameter(
-                        typeof(PostgreSqlWindow<>).MakeGenericType(element),
-                        "window"
-                    ),
-                    Partition(partitionBy, clause.Apart ? key : null, element),
-                    ordered ? Order(orderBy, element) : null,
-                    clause.Frame
-                )),
+                .Select(clause =>
+                    Over(
+                        element,
+                        Partition(partitionBy, clause.Apart ? key : null, element),
+                        ordered ? Order(orderBy, element) : null,
+                        clause.Frame
+                    )
+                ),
         ];
 
         return sides.Length == 0
             ? null
-            : Passed(call.Arguments[0], selector, sides, !frame.IsRows && !frame.IsRange);
+            : Passed(
+                call.Arguments[0],
+                selector,
+                sides,
+                Over(
+                    element,
+                    Partition(partitionBy, null, element),
+                    ordered ? Order(orderBy, element) : null,
+                    null
+                ),
+                frame
+            );
+    }
+
+    private static Window Over(
+        Type element,
+        LambdaExpression? partition,
+        LambdaExpression? order,
+        PostgreSqlFrame? frame
+    )
+    {
+        return new Window(
+            Expression.Parameter(
+                typeof(PostgreSqlWindow<>).MakeGenericType(element),
+                "window"
+            ),
+            partition,
+            order,
+            frame
+        );
     }
 
     // The rows a window passes on, with the functions of the selector over
@@ -112,13 +140,16 @@ internal static class Windows
         Expression rows,
         LambdaExpression selector,
         IReadOnlyList<Window> sides,
-        bool partition
+        Window own,
+        PureQLFrame frame
     )
     {
         ParameterExpression row = Expression.Parameter(
             rows.Type.GetGenericArguments()[0],
             "row"
         );
+        WindowPlan plan = new(row, own, frame, Reached(selector, row));
+        sides = [.. sides.Select(plan.Keyed)];
         Window over = sides[0] with
         {
             Parameter = Expression.Parameter(sides[0].Parameter.Type, "window"),
@@ -127,15 +158,15 @@ internal static class Windows
             selector,
             row,
             over,
-            partition,
+            plan,
             out IReadOnlyList<Window> sorted
         );
-        IReadOnlyList<Window> windows = [over, .. sorted];
+        IReadOnlyList<Window> windows = [plan.Framed(over), .. sorted];
 
         if (value is not null && sides.Count > 1)
         {
             value = Sides.Read(value, over.Parameter, sides);
-            windows = sides;
+            windows = [.. sides, .. sorted];
         }
 
         if (value is null)
@@ -144,14 +175,25 @@ internal static class Windows
         }
 
         WindowRows held = WindowRows.Of(rows);
-        bool direct = windows.Count == 1 && !Held.IsRounded(value, over.Parameter);
+        bool direct =
+            windows.Count == 1
+            && !plan.IsStaged
+            && !Held.IsRounded(value, over.Parameter);
         bool movable = Rebased.Can(
             [
                 value,
                 .. windows.SelectMany(window => new[] { window.Partition, window.Order }),
+                .. plan.Lambdas,
             ],
             row.Type
         );
+
+        if (!((direct && held.IsRow && plan.IsEmpty) || movable))
+        {
+            return null;
+        }
+
+        held = plan.Over(held, sides);
 
         if (movable && windows.Any(Terms.Move))
         {
@@ -160,19 +202,43 @@ internal static class Windows
             held = terms.Values.Count == 0 ? held : held.Computing(row, terms.Values);
         }
 
-        return (direct && held.IsRow) || movable
-            ? (direct ? held.Passed(over, row, value) : Read(held, windows, row, value))
+        if (direct)
+        {
+            return held.Passed(windows[0], row, value);
+        }
+
+        value = Read(ref held, windows, row, value, plan.Reached);
+        return held.Passed(new Window(over.Parameter, null, null, null), row, value);
+    }
+
+    // The condition under which a row reaches the function of a selector, on
+    // the row, or null where every row does.
+    private static Expression? Reached(LambdaExpression selector, ParameterExpression row)
+    {
+        return WindowFunctions.Reached(selector) is ConditionalExpression value
+            ? new CurrentRow(selector.Parameters[0], row).Visit(value.Test)
             : null;
     }
 
+    private sealed class CurrentRow(ParameterExpression window, ParameterExpression row)
+        : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            return node.Expression == window ? row : base.VisitMember(node);
+        }
+    }
+
     // A value read from functions of several windows, or from one several
-    // times: each window holds its functions beside the rows, and the last
-    // rows are the value of what they hold.
-    private static Expression Read(
-        WindowRows rows,
+    // times: each window holds its functions beside the rows, and the value is
+    // that of what they hold. A sum of integers past 64 bits fails where it is
+    // held, so it is computed only for the rows that reach the function.
+    public static Expression Read(
+        ref WindowRows rows,
         IReadOnlyList<Window> windows,
         ParameterExpression row,
-        Expression value
+        Expression value,
+        Expression? reached
     )
     {
         foreach (Window window in windows)
@@ -186,19 +252,31 @@ internal static class Windows
                     window,
                     row,
                     [
-                        .. functions.Values.Select(value =>
-                            (value.Name, Decimals.Held(value.Value))
+                        .. functions.Values.Select(function =>
+                            (
+                                function.Name,
+                                reached is not null && IsSumOfIntegers(function.Value)
+                                    ? Expression.Condition(
+                                        reached,
+                                        function.Value,
+                                        Expression.Default(function.Value.Type)
+                                    )
+                                    : Decimals.Held(function.Value)
+                            )
                         ),
                     ]
                 );
             }
         }
 
-        return rows.Passed(
-            new Window(windows[0].Parameter, null, null, null),
-            row,
-            value
-        );
+        return value;
+    }
+
+    private static bool IsSumOfIntegers(Expression function)
+    {
+        return function is MethodCallExpression { Method.Name: nameof(Enumerable.Sum) }
+            && (Nullable.GetUnderlyingType(function.Type) ?? function.Type)
+                == typeof(long);
     }
 
     // The first sort key, the one key of a range; false when a sort key is no
