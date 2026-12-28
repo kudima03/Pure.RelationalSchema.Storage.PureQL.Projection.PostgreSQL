@@ -1073,6 +1073,36 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
+    // A null operand is no column of a type, so the default is told from it.
+    [Theory]
+    [InlineData("previous", "datetime", "\"2024-03-01T17:45:30.5Z\"")]
+    [InlineData("next", "datetime", "\"2024-03-01T17:45:30.5Z\"")]
+    [InlineData("previous", "string", "\"none\"")]
+    [InlineData("next", "integer", "7")]
+    public void NeighbourOfNullWithADefaultIsTranslated(
+        string function,
+        string type,
+        string other
+    )
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Valued(
+                $$"""
+                {"operator": "{{function}}", "type": {{Type(type, true)}},
+                  "operand": {"type": {{Type(type, true)}}, "value": null},
+                  "default": {{Literal(type, other)}},
+                  "over": {"orderBy": [{"expression": {{Field("id")}} }]} }
+                """
+            )
+        );
+
+        _ = Assert.Single(
+            rows.Skip(1),
+            row => !row.EndsWith("| ", StringComparison.Ordinal)
+        );
+    }
+
     // The translator refuses the minimum and the maximum of strings over a window,
     // but not those of uuids: those of strings are read by their number.
     [Theory]

@@ -381,18 +381,19 @@ internal sealed class WindowFunctions : ExpressionVisitor
         Expression? value = Shifted.Rewritten(node.IfTrue, _origin, shift, other);
         Expression fallback = Visit(node.IfFalse);
 
+        // The translator gives a null no kind of a datetime, which the default has.
+        if (value is ConstantExpression { Value: null })
+        {
+            return Expression.Condition(HasNeighbour(shift, other), value, fallback);
+        }
+
         // PostgreSQL computes the operand and the default for every row: where
         // not every row evaluates them, they are computed from what LAG or LEAD
         // reads, and only under the CASE they are read in.
         return value is null ? Kept(node)
             : (_lazy || _planned) && (Fallible.Is(value) || Fallible.Is(fallback))
                 ? Expression.Condition(
-                    Neighbour(
-                        shift,
-                        Expression.Constant(true),
-                        other,
-                        Expression.Constant(false)
-                    ),
+                    HasNeighbour(shift, other),
                     Parts.Read(
                         Expression.Lambda(value, other),
                         part =>
@@ -414,6 +415,17 @@ internal sealed class WindowFunctions : ExpressionVisitor
     {
         return Closed.TryValue(has.Arguments[0], out shift)
             && shift is not 0 and >= -int.MaxValue and <= int.MaxValue;
+    }
+
+    // Whether there is a row the shift reaches.
+    private MethodCallExpression HasNeighbour(long shift, ParameterExpression other)
+    {
+        return Neighbour(
+            shift,
+            Expression.Constant(true),
+            other,
+            Expression.Constant(false)
+        );
     }
 
     // The value in the row the shift reaches, or the fallback without one.

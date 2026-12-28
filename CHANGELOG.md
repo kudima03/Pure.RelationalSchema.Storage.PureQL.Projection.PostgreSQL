@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
 - A window function read lazily (under `if`, `coalesce`, `and` or `or`) whose operands may fail runs in PostgreSQL: they are computed only for the rows in the frame of a row that reaches the function. `any` and `all` of such a predicate still run in memory.
 - `first` and `last` over a window with a predicate, or over a frame in any order, `min` and `max` of strings and `countDistinct` over a window, and `concatAll` over a window, in any order over the whole partition and in the order of the window over a frame, run in PostgreSQL.
+- `previous` and `next` of a null datetime with a default run in PostgreSQL.
 - A recursive subquery whose step groups by keys it all selects runs in PostgreSQL.
 - An aggregate under a condition that reads an aggregate runs in PostgreSQL where the arithmetic in its selector cannot be out of range: a product with 0.1 or less, or one of at most 28 digits.
 - Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 11 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
