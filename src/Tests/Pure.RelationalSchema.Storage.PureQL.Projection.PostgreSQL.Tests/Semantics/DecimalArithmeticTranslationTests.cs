@@ -208,6 +208,40 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
         Assert.Equal(11, rows.Count);
     }
 
+    // 17 / 11 is 1.545454545454545454545454545|4545...: rounded once, its last
+    // digit is 5. The translator rounds it to 28 places, ...5455, and the
+    // interpreter that to 28 digits as it reads it, ...546: also a selected
+    // quotient can differ in its last digit (README, Known gaps). Issue #19.
+    [Fact]
+    public void SelectedQuotientIsRoundedTwice()
+    {
+        PureQLQuery query = Valued(Arithmetic("divide", Row("17"), Dec("11")));
+        PureQLProjection translated = new(_database.Rewriting, query);
+
+        Assert.All(
+            ResultText.Of(translated, true).Skip(1),
+            row => Assert.EndsWith("1.545454545454545454545454546", row)
+        );
+        Assert.Equal(QueryExecution.Translated, translated.Execution);
+        Assert.All(
+            ResultText
+                .Of(new PureQLProjection(PostgreSqlDatabase.InMemory, query), true)
+                .Skip(1),
+            row => Assert.EndsWith("1.545454545454545454545454545", row)
+        );
+    }
+
+    // 4 / 3, whose 29th digit rounds nothing up, is read as the specification
+    // rounds it.
+    [Fact]
+    public void SelectedQuotientBelowAMidpointIsReadExactly()
+    {
+        _ = Translation.Translated(
+            _database,
+            Valued(Arithmetic("divide", Row("4"), Dec("3")))
+        );
+    }
+
     // The sum over ids 1 to 5 of 10^-28 for id 1 and 1 otherwise is 4 + 10^-28,
     // 29 digits, rounded once to 4: the group is kept.
     [Fact(Skip = SkipTotals)]
