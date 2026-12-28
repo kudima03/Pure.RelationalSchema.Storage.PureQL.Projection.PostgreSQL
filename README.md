@@ -39,8 +39,11 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `modulo`, `integerDivide` | numeric `%`, exact, and an exact division of a multiple |
-| `round`, `truncate` with literal or parameter `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder |
+| `round`, `truncate` with `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder; the power of ten of `digits` a row computes is the exact product of the powers of its bits |
 | `quarter`, `dayOfWeek`, `microsecond`, `startOfYear` ... `startOfSecond` without a zone | built from `EXTRACT`ed parts with `MAKE_DATE`, `MAKE_TIME`, `MAKE_TIMESTAMP`, a datetime of the kind `Utc`, as every datetime of a tree is |
+| `week`, `weekYear` without a zone | the day of the year and the year of the Thursday of the ISO week, a whole number of weeks after 0001-01-04 |
+| `dateDiffMonths`, `datetimeDiffMonths` without a zone | the calendar months between the two in integers, less one when the earlier plus that many months (`INTERVAL '1 month'`) is past the later |
+| `timeFromParts` | `MAKE_TIME` of the hour and the minute, which fails for a part out of its range (also a second below 0, or 60 once rounded), plus the second rounded to the microsecond as an interval of whole microseconds |
 
 A function whose operands read no row (literals and parameters) is not rewritten: the translator computes such a part of a tree in .NET before it writes the statement, where a BCL shape has .NET's meaning (`string.Length` counts UTF-16 units, `IndexOf` and `ToString` follow the culture), so it is left the interpreter's own function, which the translator then calls. The remainder of two such integers is the interpreter's `Modulo` for the same reason (`long.MinValue % -1` overflows in .NET).
 
@@ -54,10 +57,10 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
 - `asString` of a `decimal`, `boolean`, `date`, `time` or `datetime`, and every reading of text (`as...`, `tryAs...`), whose casts accept spellings the specification rejects;
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
-- `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
+- `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 148 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 141 through this dataset.
 
 ## Known gaps
 
