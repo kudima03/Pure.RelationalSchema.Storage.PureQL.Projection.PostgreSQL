@@ -115,6 +115,26 @@ public sealed class WindowReachTranslationTests(PostgreSqlDatabase database)
         }
     }
 
+    // first and last read their selector in the row they take only, previous and
+    // next in the row before and after.
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void SelectorIsEvaluatedInTheRowTaken(string over)
+    {
+        string byId = $"\"orderBy\": [{Key(Field("id"))}]";
+        string byN = $"\"orderBy\": [{Key(Field("n"))}, {Key(Field("id"))}]";
+
+        _ = Same(
+            [
+                ("first", "integer", true, $"\"selector\": {Quotient}, {byId}"),
+                ("last", "integer", true, $"\"selector\": {Quotient}, {byId}"),
+                ("first", "integer", true, $"\"selector\": {Quotient}, {byN}"),
+                ("last", "integer", true, $"\"selector\": {Quotient}, {byN}"),
+            ],
+            over
+        );
+    }
+
     [Fact]
     public void NeighbourIsEvaluatedInItsOwnRow()
     {

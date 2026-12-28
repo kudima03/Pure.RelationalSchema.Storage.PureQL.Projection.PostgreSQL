@@ -1073,18 +1073,17 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The translator refuses the minimum and the maximum of strings, which then
-    // run in memory, but not those of uuids.
+    // The translator refuses the minimum and the maximum of strings over a window,
+    // but not those of uuids: those of strings are read by their number.
     [Theory]
-    [InlineData("min", "string", "label", QueryExecution.InMemory)]
-    [InlineData("max", "string", "label", QueryExecution.InMemory)]
-    [InlineData("min", "uuid", "uid", QueryExecution.Translated)]
-    [InlineData("max", "uuid", "uid", QueryExecution.Translated)]
-    public void ExtremeOfStringsOverAWindowRunsInMemory(
+    [InlineData("min", "string", "label")]
+    [InlineData("max", "string", "label")]
+    [InlineData("min", "uuid", "uid")]
+    [InlineData("max", "uuid", "uid")]
+    public void ExtremeOfStringsAndUuidsOverAWindowIsTranslated(
         string function,
         string type,
-        string field,
-        QueryExecution execution
+        string field
     )
     {
         PureQLQuery query = Valued(
@@ -1099,10 +1098,7 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
                 + "]}}"
         );
 
-        _ =
-            execution == QueryExecution.Translated
-                ? Translation.Translated(_database, query)
-                : Translation.Refused(_database, query);
+        _ = Translation.Translated(_database, query);
     }
 
     // A window is computed over the rows the filter keeps, before the order

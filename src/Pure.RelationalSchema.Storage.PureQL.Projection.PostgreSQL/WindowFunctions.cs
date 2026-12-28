@@ -19,7 +19,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // first and last, the first of the frame's rows in an order of their own, are
 // FIRST_VALUE and LAST_VALUE: over the frame, for the order of the window or
 // its first keys, or the reverse of them; over the whole partition, for any
-// order, in a window of that order. Anything PostgreSQL would compute
+// order, in a window of that order. Those of a frame in any other order or with a
+// predicate, and the other aggregates PostgreSQL has no window function for, are
+// read from numbers of the rows (FrameValues). Anything PostgreSQL would compute
 // otherwise than the specification leaves the selector as it is (null): the
 // ratios over another frame, and any other read of the window.
 //
@@ -214,7 +216,9 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return Kept(node);
         }
 
-        if (First(node) is Expression value)
+        FrameValues values = new(_origin, _row, _over, _plan, _sorted, Visit);
+
+        if ((First(node) ?? values.Of(node)) is Expression value)
         {
             return value;
         }

@@ -117,7 +117,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "StatisticsForEveryTypeQuery",
         "StatisticsFromAGroupedSubqueryQuery",
         "StatisticsPerStatusQuery",
-        "StreaksAndFirstValuesQuery",
         "StringMatchingQuery",
         "TemporalAveragesPerUserQuery",
         "TemporalMeansInATotalQuery",
