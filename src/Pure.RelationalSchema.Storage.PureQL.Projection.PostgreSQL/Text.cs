@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Text;
+using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
@@ -9,9 +9,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // at the start of a code point).
 internal static class Text
 {
-    // The longest padding written in a statement.
-    private const long LongestPadding = 1000;
-
     // length: LENGTH(operand).
     public static Expression Length(MethodCallExpression call)
     {
@@ -93,48 +90,45 @@ internal static class Text
     // trim, trimStart and trimEnd(operand, removables): BTRIM, LTRIM and RTRIM
     // of the removables as a set of characters. A set removes one code point at
     // each step, whichever comes, so it stands for removables of one code point
-    // each, given as literals or parameters: of longer ones the longest that
-    // matches goes first, and a computed one may be longer. An empty removable
+    // each; of longer ones the longest that matches goes first (Removables). They
+    // are literals or parameters: how long a computed one is, and which starts
+    // with another, is not known before the statement runs. An empty removable
     // removes nothing. A surrogate without its pair is no code point PostgreSQL
     // can hold, and next to another it would make one.
     public static Expression? Trimmed(MethodCallExpression call)
     {
-        if (Items(call.Arguments[1]) is not IReadOnlyList<Expression> removables)
+        if (Items(call.Arguments[1]) is not IReadOnlyList<Expression> items)
         {
             return null;
         }
 
-        StringBuilder characters = new();
+        List<string> removables = [];
 
-        foreach (Expression removable in removables)
+        foreach (Expression item in items)
         {
-            if (!IsGiven(removable) || !Closed.TryValue(removable, out string? text))
-            {
-                return null;
-            }
-
             if (
-                text.Length > 0
-                && !(
-                    Rune.TryGetRuneAt(text, 0, out Rune rune)
-                    && rune.Utf16SequenceLength == text.Length
-                )
+                !IsGiven(item)
+                || !Closed.TryValue(item, out string? text)
+                || string.Concat(text.EnumerateRunes()) != text
             )
             {
                 return null;
             }
 
-            _ = characters.Append(text);
+            removables.Add(text);
         }
 
-        return characters.Length == 0
-            ? call.Arguments[0]
+        string characters = string.Concat(removables);
+
+        return characters.Length == 0 ? call.Arguments[0]
+            : removables.Any(removable => removable.EnumerateRunes().Count() > 1)
+                ? Removables.Removed(call.Method.Name, call.Arguments[0], removables)
             : Expression.Call(
                 call.Arguments[0],
                 typeof(string).GetMethod(call.Method.Name, [typeof(char[])])!,
                 Expression.NewArrayInit(
                     typeof(char),
-                    characters.ToString().Select(unit => Expression.Constant(unit))
+                    characters.Select(unit => Expression.Constant(unit))
                 )
             );
     }
@@ -169,22 +163,6 @@ internal static class Text
         return separated ? Part(joined, Count(separator)) : joined;
     }
 
-    // padStart(operand, length, fill): the padding before the operand.
-    public static Expression? PadStart(MethodCallExpression call)
-    {
-        return Padding(call) is Expression padding
-            ? Joined(padding, call.Arguments[0])
-            : null;
-    }
-
-    // padEnd(operand, length, fill): the padding after the operand.
-    public static Expression? PadEnd(MethodCallExpression call)
-    {
-        return Padding(call) is Expression padding
-            ? Joined(call.Arguments[0], padding)
-            : null;
-    }
-
     // replace(operand, pattern, replacement): REPLACE, every occurrence from
     // the start, none overlapping, none for an empty pattern.
     public static Expression Replace(MethodCallExpression call)
@@ -208,44 +186,6 @@ internal static class Text
             call.Arguments[0],
             call.Arguments[0].Type.GetMethod(nameof(ToString), Type.EmptyTypes)!
         );
-    }
-
-    // What a padding to length code points adds to an operand: as many of the
-    // first code points of the repeated fill as the operand is short of the
-    // length, SUBSTRING('00000', 1, GREATEST(5 - LENGTH(operand), 0)). The
-    // repeated fill is written in the statement, so its length is a literal or
-    // a parameter, up to a bound, and the fill reads no row. The interpreter's
-    // own padding of nothing repeats it, in code points.
-    private static Expression? Padding(MethodCallExpression call)
-    {
-        return
-            IsGiven(call.Arguments[1])
-            && Closed.TryValue(call.Arguments[1], out long length)
-            && length <= LongestPadding
-            && Closed.IsFolded(call.Arguments[2])
-            ? Part(
-                Expression.Call(
-                    Interpreters(
-                        nameof(PureQLText.PadEnd),
-                        typeof(string),
-                        typeof(long),
-                        typeof(string)
-                    ),
-                    Expression.Constant(string.Empty),
-                    call.Arguments[1],
-                    call.Arguments[2]
-                ),
-                Expression.Constant(0),
-                Expression.Call(
-                    typeof(Math).GetMethod(nameof(Math.Max), [typeof(int), typeof(int)])!,
-                    Expression.Subtract(
-                        Expression.Constant((int)Math.Max(length, 0)),
-                        Count(call.Arguments[0])
-                    ),
-                    Expression.Constant(0)
-                )
-            )
-            : null;
     }
 
     // SUBSTRING(text, start + 1[, length]).
@@ -319,7 +259,7 @@ internal static class Text
 
     // The code points of a text: LENGTH, or the interpreter's own count of a
     // text the translator may compute, as string.Length counts UTF-16 units.
-    private static Expression Count(Expression text)
+    public static Expression Count(Expression text)
     {
         return Closed.IsFolded(text)
             ? Expression.Convert(
@@ -359,8 +299,8 @@ internal static class Text
             : null;
     }
 
-    // Whether a text is never null: a literal, or what a method of a string or
-    // ToString returns, as an operator that may be null is a condition around
+    // Whether a text is never null: a literal, or what a method of a string,
+    // ToString or a text function returns, as an operator that may be null is a condition around
     // them.
     private static bool IsPresent(Expression value)
     {
@@ -369,6 +309,7 @@ internal static class Text
                 value is MethodCallExpression call
                 && (
                     call.Method.DeclaringType == typeof(string)
+                    || call.Method.DeclaringType == typeof(PostgreSqlText)
                     || call.Method.Name == nameof(ToString)
                 )
             );
@@ -376,7 +317,7 @@ internal static class Text
 
     // Whether a value is a literal, or a parameter or another capture: it is
     // read before the statement runs, without computing what may fail.
-    private static bool IsGiven(Expression? value)
+    public static bool IsGiven(Expression? value)
     {
         return value is null or ConstantExpression
             || (value is MemberExpression member && IsGiven(member.Expression));

@@ -231,8 +231,6 @@ public sealed class FunctionTests
             v => PureQLText.Lower(v.Text),
             v => PureQLText.FoldCase(v.Text),
             v => PureQLText.RemoveDiacritics(v.Text),
-            v => PureQLText.SplitPart(v.Text, ",", 2L),
-            v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
             v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(true),
