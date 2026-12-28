@@ -149,6 +149,7 @@ internal static class TreeText
             IQueryable => "[one row]",
             StringComparer comparer when comparer == StringComparer.Ordinal => "Ordinal",
             string text => $"\"{text}\"",
+            char letter => $"'{letter}'",
             bool flag => flag ? "true" : "false",
             decimal number => number.ToString(CultureInfo.InvariantCulture) + "m",
             long number => number.ToString(CultureInfo.InvariantCulture) + "L",

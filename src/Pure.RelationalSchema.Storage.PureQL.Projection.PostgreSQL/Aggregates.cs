@@ -265,7 +265,7 @@ internal sealed class Aggregates : ExpressionVisitor
     // A lifted operation as the interpreter writes it, x == null || y == null
     // ? null : f(x.Value, y.Value): the specification evaluates every operand
     // of an operation, so the checks are not conditions of each other.
-    private static bool IsLifted(ConditionalExpression node)
+    public static bool IsLifted(ConditionalExpression node)
     {
         return node.IfTrue is ConstantExpression { Value: null } && IsCheck(node.Test);
     }

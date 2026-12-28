@@ -62,6 +62,21 @@ public sealed class PostgreSqlDatabase : IDisposable
     public static IReadOnlyList<IStoredSchemaDataSet> InMemory =>
         [new SchemaDataSetWithForeignKeys(), new AuditSchemaDataSet(), Readings.Dataset];
 
+    // Another dataset stored beside the fixtures, read through the rewriting
+    // dataset.
+    public IStoredSchemaDataSet Rewritten(IStoredSchemaDataSet dataset)
+    {
+        _ = _datasets.Value;
+        return new PureQLPostgreSqlSchemaDataSet(Stored(dataset));
+    }
+
+    // A statement run in the session the queries run in.
+    public void Run(string statement)
+    {
+        _ = _datasets.Value;
+        Execute(statement);
+    }
+
     // The plan of the last statement the server ran, as auto_explain logged
     // it: the statement's text, then its plan nodes, one per line, each line
     // of the entry indented below the log line that opens it.

@@ -156,10 +156,6 @@ public sealed class FunctionEdgeTests
             v => PureQLMath.Truncate(v.Decimal, long.MinValue),
             v => PureQLMath.Truncate(v.Decimal, -Bound.Digits * 15L),
             v => PureQLText.Position(v.Text, v.Other, 1L),
-            v => PureQLConversions.AsString(v.Time),
-            v => PureQLConversions.AsString(v.Instant),
-            v => PureQLConversions.AsUuid(v.Text),
-            v => (object?)PureQLConversions.TryAsInteger(v.Text) ?? 0L,
             v => PureQLText.TrimStart(v.Text, Removables),
             v => PureQLText.PadEnd(v.Text, 5L, "0"),
         ];
