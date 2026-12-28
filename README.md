@@ -45,9 +45,11 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
 | `substring`, `position` with a start | `SUBSTRING`, and `STRPOS` in the `SUBSTRING` from the start on; a start below 1 or a negative length, which PostgreSQL would count into the string, fails the statement when a row computes it |
-| `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters of one code point each | `BTRIM`, `LTRIM`, `RTRIM` |
+| `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters | `BTRIM`, `LTRIM`, `RTRIM` of removables of one code point each; of longer ones `REGEXP_REPLACE` of a run of them at the end of the text, `'^(?:a(?!b)\|ab)+'`, each only where no longer one matches |
 | `concatWith` | each value that is not null after a separator, joined with `\|\|`, less the first separator |
-| `padStart`, `padEnd` to a literal or parameter `length` up to 1000, with a `fill` that reads no row | the padding written in the statement, as much of it as the operand is short of: `SUBSTRING('00000', 1, GREATEST(5 - LENGTH(x), 0)) \|\| x` |
+| `splitPart` | `SPLIT_PART`, from the end for a negative `index`; the index 0 fails the statement when a row computes it |
+| `repeat` | `REPEAT`; a negative `count`, which PostgreSQL would take for 0, fails the statement when a row computes it |
+| `padStart`, `padEnd` | `LPAD(x, GREATEST(length, LENGTH(x)), fill)`, `RPAD(...)`, which never cut the operand |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `asString` of a `boolean`, `date`, `time` or `datetime` | `CASE`, and the parts `EXTRACT`ed and written with their zeros, so that no setting of the session (`DateStyle`, `TimeZone`) changes the text; a year outside 0001 to 9999, which PostgreSQL's dates reach, fails the statement |
 | `asString` of a `decimal` | the text of the value, `RTRIM(RTRIM(CAST(ROUND(x, 28) AS text), '0'), '.')` |
@@ -69,11 +71,11 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a range of a distance PostgreSQL cannot subtract from every date (its timestamps end in 4714 BC) and that is shorter than the calendar;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated (unless every row evaluates the same function elsewhere in the expression);
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
-- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
+- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `reverse` (the translator has no shape for `REVERSE`), and `trim`, `trimStart` and `trimEnd` of a removable a row computes, or of more than about a thousand code points of removables of several each; `repeat` and the paddings to a literal or parameter count or length above 268,435,454, the code points of the longest text PostgreSQL holds whatever they are;
 - `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 91 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 81 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
 
 ## Known gaps
 
@@ -81,11 +83,13 @@ Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, store
 - PostgreSQL computes the aggregates of a grouped query's columns and order for every group, also for those `having` removes, where the specification evaluates them only for the groups it keeps: `having: greaterThan(count(), 1)` with a column `sum(integerDivide(10, n))` fails with a division by zero in a group of one row whose `n` is 0, and returns the other groups in memory. Keeping such a query in memory would keep there most grouped queries with `having` and arithmetic in an aggregate.
 - `new PureQLPostgreSqlSchemaDataSet(new PureQLFilteredSchemaDataSet(...))`: a query that runs in memory reads a filtered table from PostgreSQL under its condition, so a condition PostgreSQL cannot compute even rewritten (`upper(label) = 'APPLE'`) fails that query with `NotSupportedException`, as enumerating the filtered table itself does. The interpreter filters the stored rows in memory for its own filtered table only, which it does in the other order: `new PureQLFilteredSchemaDataSet(new PureQLPostgreSqlSchemaDataSet(...), ...)`.
 
+- PostgreSQL holds a text of 1 GB at most, and pads one to 268,435,454 code points at most: a longer one that `repeat`, `padStart` or `padEnd` of a count or a length a row computes asks for fails the statement, where .NET holds up to 1,073,741,791 UTF-16 units. The specification leaves the longest string open.
+
 ## Dependencies
 
 - `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.8.0.0
 - `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.12.0
-- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use)
+- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use); 14 or later for a `splitPart` with a negative `index`, which fails the statement on 13
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework
