@@ -44,7 +44,7 @@ internal sealed class LocalMonths : ExpressionVisitor
     private static readonly DateTime DayBefore = LastDay.AddDays(-1);
 
     // The largest row (RowSize) the operators of a subquery are written over.
-    private const long Largest = 2_000;
+    private const long Largest = 10_000;
 
     private PlainRows _rows = PlainRows.None;
 
