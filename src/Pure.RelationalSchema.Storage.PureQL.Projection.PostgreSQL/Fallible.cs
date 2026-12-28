@@ -8,9 +8,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // Whether an expression may fail for some row: it holds anything but reads
 // of a row's values (also of another row of the window, and of a stored
 // cell, which PostgreSQL reads as its column), constants, comparisons,
-// conditions, tuples, conversions that keep every value and LINQ's own
-// operators (whose lambdas are visited in their turn). Arithmetic overflows
-// and divides by zero, and a function may refuse its argument.
+// conditions, tuples, conversions that keep every value, the mappings of
+// UnicodeText, which every text has, and LINQ's own operators (whose lambdas
+// are visited in their turn). Arithmetic overflows and divides by zero, and
+// a function may refuse its argument.
 internal sealed class Fallible : ExpressionVisitor
 {
     private bool _found;
@@ -43,7 +44,8 @@ internal sealed class Fallible : ExpressionVisitor
                         or nameof(string.CompareOrdinal)
                         or nameof(Equals)
                 || IsCell(call)
-                || Decimals.IsMean(call),
+                || Decimals.IsMean(call)
+                || UnicodeText.IsMapping(call),
             NewExpression created => created.Type.FullName?.StartsWith(
                 "System.ValueTuple",
                 StringComparison.Ordinal

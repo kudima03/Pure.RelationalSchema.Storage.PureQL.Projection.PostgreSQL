@@ -227,10 +227,6 @@ public sealed class FunctionTests
 
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
-            v => PureQLText.Upper(v.Text),
-            v => PureQLText.Lower(v.Text),
-            v => PureQLText.FoldCase(v.Text),
-            v => PureQLText.RemoveDiacritics(v.Text),
             v => PureQLText.SplitPart(v.Text, ",", 2L),
             v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
