@@ -1,4 +1,5 @@
 using Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
+using PureQL.CSharp.Model;
 using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data.Json;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
@@ -67,6 +68,67 @@ public sealed class RoundingTranslationTests(PostgreSqlDatabase database)
         _ = Translation.Translated(
             _database,
             Valued(Rounding(function, Arithmetic("divide", Row("300"), Dec("3")), "2"))
+        );
+    }
+
+    // round to digits below 0 of a value within half a unit of 10^28 reaches it,
+    // which is an error, also where the rounded value is only compared.
+    [Theory]
+    [InlineData("round", "9999999999999999999999999999", "-1")]
+    [InlineData("roundEven", "9999999999999999999999999999", "-1")]
+    [InlineData("round", "-9999999999999999999999999995", "-1")]
+    [InlineData("roundEven", "9999999999999999999999999995", "-1")]
+    [InlineData("round", "9500000000000000000000000000", "-27")]
+    [InlineData("round", "5000000000000000000000000000", "-28")]
+    [InlineData("roundEven", "5000000000000000000000000001", "-28")]
+    public void RoundThatReaches10To28Fails(string function, string value, string digits)
+    {
+        string rounded = Rounding(function, Row(value), digits);
+
+        Translation.Fails(_database, Valued(rounded));
+        Translation.Fails(_database, Filtered(rounded));
+    }
+
+    [Theory]
+    [InlineData("round", "9999999999999999999999999994", "-1")]
+    [InlineData("roundEven", "-9999999999999999999999999994", "-1")]
+    [InlineData("round", "9499999999999999999999999999", "-27")]
+    [InlineData("round", "4999999999999999999999999999", "-28")]
+    [InlineData("roundEven", "5000000000000000000000000000", "-28")]
+    public void RoundBelow10To28IsKept(string function, string value, string digits)
+    {
+        string rounded = Rounding(function, Row(value), digits);
+
+        _ = Translation.Translated(_database, Valued(rounded));
+        _ = Translation.Translated(_database, Filtered(rounded));
+    }
+
+    // The check of each rounding reads its operand without the checks inside it.
+    [Fact]
+    public void RoundOfRoundsFailsWhereAnInnerOneDoes()
+    {
+        string rounded = Row("9999999999999999999999999999");
+
+        for (int level = 0; level < 12; level++)
+        {
+            rounded = Rounding("round", rounded, "-1");
+        }
+
+        Translation.Fails(_database, Filtered(rounded));
+    }
+
+    // The ids of the readings whose value is not 0.
+    private static PureQLQuery Filtered(string value)
+    {
+        return Query(
+            $$"""
+            {
+              "from": {"entity": "t.readings"},
+              "where": {{Compare("notEqual", value, Dec("0"))}},
+              "select": [{"alias": "id", "expression": {{Field("id")}} }],
+              "orderBy": [{"expression": {{Field("id")}} }]
+            }
+            """
         );
     }
 

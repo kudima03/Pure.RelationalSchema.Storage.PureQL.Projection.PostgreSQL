@@ -86,6 +86,12 @@ internal sealed class Decimals : ExpressionVisitor
     // aggregates only some rows evaluate (Aggregates).
     protected override Expression VisitConditional(ConditionalExpression node)
     {
+        // A rounding this has limited already.
+        if (IsFailure(node.IfFalse))
+        {
+            return node;
+        }
+
         Expression test = Visit(node.Test);
         Expression first = Visit(node.IfTrue);
         int read = _aggregates.Count;
@@ -110,6 +116,15 @@ internal sealed class Decimals : ExpressionVisitor
         }
 
         return node.Update(test, first, second);
+    }
+
+    protected override Expression VisitBinary(BinaryExpression node)
+    {
+        Expression visited = base.VisitBinary(node);
+
+        return IsScaledBack(node) && !Closed.IsFolded(node)
+            ? Limited((BinaryExpression)visited)
+            : visited;
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -154,6 +169,48 @@ internal sealed class Decimals : ExpressionVisitor
         );
         _roundings[trimmed] = rounding;
         return trimmed;
+    }
+
+    // round to a power of ten above 1, Math.Round(value / power, mode) * power,
+    // which fails where it reaches 10^28, as the value is less than half of the
+    // power away from it. Half of 10^28 itself is half to even 0. The check reads
+    // the value without the checks inside it, which fail where it is computed, so
+    // that a rounding of a rounding does not repeat them at every level.
+    private Expression Limited(BinaryExpression rounding)
+    {
+        MethodCallExpression rounded = (MethodCallExpression)rounding.Left;
+        BinaryExpression scaled = (BinaryExpression)rounded.Arguments[0];
+        Expression operand = new Replaced(_roundings).Visit(scaled.Left)!;
+        Expression within = Shape.Of(
+            (decimal value, decimal power) =>
+                (Math.Abs(value) * 2m) + power < 20000000000000000000000000000m,
+            operand,
+            scaled.Right
+        );
+
+        if (rounded.Arguments[1] is ConstantExpression { Value: MidpointRounding.ToEven })
+        {
+            within = Expression.OrElse(
+                within,
+                Shape.Of(
+                    (decimal value, decimal power) =>
+                        power == 10000000000000000000000000000m
+                        && Math.Abs(value) == 5000000000000000000000000000m,
+                    operand,
+                    scaled.Right
+                )
+            );
+        }
+
+        Expression<Func<string, decimal>> failure = text =>
+            decimal.Parse(text, NumberStyles.Number, Invariant);
+        Expression limited = Expression.Condition(
+            within,
+            rounding,
+            Shape.Of(failure, Expression.Constant(TooLarge))
+        );
+        _roundings[limited] = rounding;
+        return limited;
     }
 
     // Written with 28 decimal places, so that there is a point, at which the
@@ -536,6 +593,13 @@ internal sealed class Decimals : ExpressionVisitor
             );
     }
 
+    private static bool IsFailure(Expression value)
+    {
+        return value is MethodCallExpression call
+            && call.Method.Name == nameof(decimal.Parse)
+            && call.Arguments[0] is ConstantExpression { Value: TooLarge };
+    }
+
     // round to decimal places given beforehand, above 0; not one of a rounding
     // this package writes (Numbers.Fixed).
     private static bool IsRoundingToPlaces(MethodCallExpression call)
@@ -548,6 +612,19 @@ internal sealed class Decimals : ExpressionVisitor
                 is not UnaryExpression { Operand: ConstantExpression { Value: int } }
             && Closed.TryValue(call.Arguments[1], out int places)
             && places > 0;
+    }
+
+    // Math.Round(value / power, mode) * power, as the interpreter writes round to
+    // digits below 0.
+    private static bool IsScaledBack(BinaryExpression operation)
+    {
+        return operation.NodeType == ExpressionType.Multiply
+            && operation.Left is MethodCallExpression rounded
+            && rounded.Method.DeclaringType == typeof(Math)
+            && rounded.Method.Name == nameof(Math.Round)
+            && rounded.Arguments.Count == 2
+            && rounded.Arguments[0]
+                is BinaryExpression { NodeType: ExpressionType.Divide };
     }
 
     // abs, and round to a number of decimal places that is a constant: a decimal
@@ -607,5 +684,17 @@ internal sealed class Decimals : ExpressionVisitor
     private static Type Underlying(Type type)
     {
         return Nullable.GetUnderlyingType(type) ?? type;
+    }
+
+    // An expression with others in the place of some of its parts.
+    private sealed class Replaced(IReadOnlyDictionary<Expression, Expression> parts)
+        : ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node)
+        {
+            return node is not null && parts.TryGetValue(node, out Expression? part)
+                ? Visit(part)
+                : base.Visit(node);
+        }
     }
 }
