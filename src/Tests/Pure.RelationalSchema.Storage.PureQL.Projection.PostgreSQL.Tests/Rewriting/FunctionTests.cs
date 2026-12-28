@@ -239,8 +239,6 @@ public sealed class FunctionTests
             v => PureQLConversions.AsInteger("5"),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToEven),
             v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.ToZero),
-            v => PureQLTime.StartOfMonth(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.LocalDate(v.Instant, "Europe/Berlin"),
             v => PureQLTime.TimeFromParts(1L, 2L, 3.5m),
             v => (object?)PureQLAggregates.Median(new decimal?[] { v.Decimal }) ?? 0m,
         ];

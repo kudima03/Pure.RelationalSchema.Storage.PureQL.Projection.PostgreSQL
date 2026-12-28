@@ -52,6 +52,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   the other date and time arithmetic without a zone are .NET's own members
 //   in the interpreter's tree.
 //
+// The functions of a time zone are Zones' and LocalMonths'.
+//
 // Left as they are, so they run in memory:
 // - upper, lower, foldCase, removeDiacritics: PostgreSQL maps case by the
 //   collation of the database, not by Unicode's full mappings, and has no
@@ -61,9 +63,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   and padStart and padEnd to a computed length or with a computed fill:
 //   SPLIT_PART, REPEAT, REVERSE and LPAD have no shape the translator
 //   renders.
-// - the parts and periods of a zone (the first instant of a local time, the
-//   zone database), and the months between, the month arithmetic and the
-//   datetime from parts of a zone.
 internal static class Functions
 {
     private static readonly Dictionary<
