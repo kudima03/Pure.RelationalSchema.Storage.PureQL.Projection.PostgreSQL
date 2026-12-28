@@ -129,7 +129,7 @@ internal sealed class WindowRows
         Expression rows = call.Arguments.FirstOrDefault(call);
 
         while (
-            rows is MethodCallExpression { Arguments.Count: 2 } read
+            rows is MethodCallExpression { Arguments.Count: 2 or 3 } read
             && read.Method.DeclaringType == typeof(Queryable)
             && Passing.Contains(read.Method.Name)
         )
@@ -164,7 +164,7 @@ internal sealed class WindowRows
                 );
     }
 
-    // The operators that pass on the rows they read.
+    // The operators that pass on the rows they read, a sort with its comparer.
     private static readonly HashSet<string> Passing =
     [
         nameof(Queryable.Where),
@@ -197,8 +197,7 @@ internal sealed class WindowRows
 
         return Expression.Call(
             read.Method.GetGenericMethodDefinition().MakeGenericMethod(types),
-            source,
-            moved.Visit(read.Arguments[1])
+            [source, moved.Visit(read.Arguments[1]), .. read.Arguments.Skip(2)]
         );
     }
 
