@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq.Expressions;
+using System.Reflection;
 using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
@@ -79,18 +80,30 @@ internal sealed class Named(IReadOnlyList<ParameterExpression> parameters)
 
     protected override Expression VisitParameter(ParameterExpression node)
     {
-        // The row of a window; a group and a window are read by a member.
-        return _parameters.Count > 1 && node == _parameters[0] ? Name(node) : node;
+        // The row of a window, by each value it holds, as a column named by the
+        // path of a value in many tuples may be another's (ColumnNames); a group
+        // and a window are read by a member.
+        return _parameters.Count < 2 || node != _parameters[0] ? node
+            : Tuples.Is(node.Type)
+                ? Tuples.Of(node.Type, Tuples.Values(node).Select(Name).GetEnumerator())
+            : Name(node);
     }
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        return
+        if (
             node.Member.Name == nameof(IGrouping<,>.Key)
             && node.Expression is ParameterExpression group
             && _parameters.Contains(group)
-            ? Name(node)
-            : base.VisitMember(node);
+        )
+        {
+            return Name(node);
+        }
+
+        Expression? owner = Visit(node.Expression);
+        return owner is NewExpression row && node.Member is FieldInfo field
+            ? Tuples.Item(row, field)
+            : node.Update(owner);
     }
 
     // What computes one value of the rows: an aggregate or a function of a

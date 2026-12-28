@@ -9,8 +9,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // left as it is.
 public sealed class StatisticTests
 {
-    private const string X =
-        "Math.Round(value.Value, (int)28, MidpointRounding.AwayFromZero)";
+    private const string X = "Math.Round(value.Value, 28, MidpointRounding.AwayFromZero)";
 
     private static readonly IQueryable<decimal?> Rows = Array
         .Empty<decimal?>()
@@ -157,94 +156,54 @@ public sealed class StatisticTests
     }
 
     [Fact]
-    public void StatisticThatNeedsARootOrAnOrderIsLeftAsItIs()
+    public void StatisticThatNeedsAnOrderIsLeftAsItIs()
     {
-        AssertKept(Groups.Select(group => PureQLAggregates.Median(group)));
-        AssertKept(
-            Groups.Select(group => PureQLAggregates.StandardDeviationSample(group))
+        IQueryable<decimal?> tree = Groups.Select(group =>
+            PureQLAggregates.Median(group)
+        );
+
+        Assert.Equal(TreeText.Of(tree.Expression), Rewritten(tree.Expression));
+    }
+
+    // The root of the quotient, rounded once with it, not the root of a rounded
+    // variance.
+    [Fact]
+    public void StandardDeviationIsTheRootOfTheQuotientOfTheSums()
+    {
+        Assert.EndsWith(
+            ".Select(values => ((values.Item1 <= 1m) ? null : "
+                + "(decimal?)PostgreSqlNumeric.Sqrt("
+                + "((values.Item1 * values.Item3) - (values.Item2 * values.Item2)), "
+                + "(values.Item1 * (values.Item1 - 1m)))))",
+            Rewritten(
+                Groups
+                    .Select(group => PureQLAggregates.StandardDeviationSample(group))
+                    .Expression
+            )
         );
     }
 
-    // A quotient, or a mean, in the selector, in the rows, in the rows of a
-    // window, and in the rows a recursion computes from its own.
+    // A value computed below, whatever computes it, is one the sums read.
     [Fact]
-    public void StatisticOfAQuotientIsLeftAsItIs()
+    public void StatisticOfAComputedValueIsAQuotientOfSums()
     {
-        AssertKept(
+        AssertRewritten(
             Groups.Select(group =>
                 PureQLAggregates.VarianceSample(group.Select(row => row / 3))
             )
         );
-        AssertKept(
+        AssertRewritten(
             Rows.Select(row => row / 3)
                 .GroupBy(row => 1)
                 .Where(filtered => filtered.Any())
                 .Select(group => PureQLAggregates.VarianceSample(group))
         );
-        AssertKept(
+        AssertRewritten(
             Groups
                 .Select(group => group.Average())
                 .GroupBy(row => 1)
                 .Select(group => PureQLAggregates.VarianceSample(group))
         );
-        AssertKept(() =>
-            PostgreSqlWindows.Over(
-                Rows.Select(row => row / 3),
-                null,
-                null,
-                null,
-                (row, window) => PureQLAggregates.VarianceSample(window.Rows)
-            )
-        );
-        AssertKept(() =>
-            PostgreSqlRecursion.WithRecursive(
-                Rows,
-                level => level.Select(row => PureQLAggregates.VarianceSample(level) / 3),
-                2
-            )
-        );
-    }
-
-    // A condition only compares the quotient, an integer one is an integer,
-    // and a multiple of a divisor divides exactly.
-    [Fact]
-    public void StatisticOfAnExactValueIsAQuotientOfSums()
-    {
-        AssertRewritten(
-            Rows.Where(row => row / 3 > 1)
-                .GroupBy(row => 1)
-                .Select(group => PureQLAggregates.VarianceSample(group))
-        );
-        AssertRewritten(
-            Groups.Select(group =>
-                PureQLAggregates.VarianceSample(group.Select(row => (decimal?)(7 / 2)))
-            )
-        );
-        AssertRewritten(
-            Groups.Select(group =>
-                PureQLAggregates.VarianceSample(
-                    group.Select(row => (row - (row % 3)) / 3)
-                )
-            )
-        );
-        // The multiple of another divisor does not.
-        AssertKept(
-            Groups.Select(group =>
-                PureQLAggregates.VarianceSample(
-                    group.Select(row => (row - (row % 3)) / 7)
-                )
-            )
-        );
-    }
-
-    private static void AssertKept(IQueryable tree)
-    {
-        Assert.Equal(TreeText.Of(tree.Expression), Rewritten(tree.Expression));
-    }
-
-    private static void AssertKept(Expression<Func<IQueryable<decimal?>>> tree)
-    {
-        Assert.Equal(TreeText.Of(tree), Rewritten(tree));
     }
 
     private static void AssertRewritten(IQueryable tree)

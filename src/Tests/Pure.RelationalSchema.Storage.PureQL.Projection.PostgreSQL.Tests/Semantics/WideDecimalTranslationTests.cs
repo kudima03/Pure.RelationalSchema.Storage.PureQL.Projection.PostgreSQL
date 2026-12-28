@@ -6,9 +6,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 
 // Arithmetic over decimals PostgreSQL holds with all of their 28 digits, a
 // ratio of a ranking function, a decimal read from a text and a statistic: a
-// sum, a difference or a product of them has more digits than a decimal is read
-// with, so it is rounded in the statement, or the query runs in memory. Needs
-// Docker.
+// sum, a difference or a product of them has more digits than a decimal, so it is
+// rounded in the statement. Needs Docker.
 public sealed class WideDecimalTranslationTests(ConversionDatabase database)
     : IClassFixture<ConversionDatabase>
 {
@@ -68,18 +67,18 @@ public sealed class WideDecimalTranslationTests(ConversionDatabase database)
         );
     }
 
-    // So many operations repeat the ratio too often.
+    // However many operations, each is rounded, and written once.
     [Fact]
-    public void LongArithmeticOverARatioRunsInMemory()
+    public void LongArithmeticOverARatioIsTranslated()
     {
         string ratio = Ratio("percentRank", "id");
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Valued(
                 Arithmetic(
                     "add",
-                    [ratio, .. Enumerable.Repeat(Arithmetic("add", Id, Dec("0.1")), 7)]
+                    [ratio, .. Enumerable.Repeat(Arithmetic("add", Id, Dec("0.1")), 60)]
                 )
             )
         );
@@ -197,28 +196,29 @@ public sealed class WideDecimalTranslationTests(ConversionDatabase database)
         );
     }
 
-    // What repeats a text of a decimal too often to be rounded in a statement.
     [Fact]
-    public void ArithmeticOverADecimalOfAWrittenTextRunsInMemory()
+    public void ArithmeticOverADecimalOfAWrittenTextIsTranslated()
     {
         string value = Parsed(Third);
 
-        _ = Translation.Refused(_database, Valued(Arithmetic("multiply", value, value)));
-        _ = Translation.Refused(_database, Valued(Aggregate("sum", value, Few)));
-        _ = Translation.Refused(_database, Grouped(Aggregate("sum", value)));
+        _ = Translation.Translated(
+            _database,
+            Valued(Arithmetic("multiply", value, value))
+        );
+        _ = Translation.Translated(_database, Valued(Aggregate("sum", value, Few)));
+        _ = Translation.Translated(_database, Grouped(Aggregate("sum", value)));
     }
 
-    // The rows of a recursion come from the rows before them, so its columns are
-    // not followed to what computes them.
+    // Every level multiplies the rounded value of the one before.
     [Fact]
-    public void ArithmeticOverARecursionOfTextsRunsInMemory()
+    public void ArithmeticOverARecursionOfTextsIsTranslated()
     {
         string field =
             $$"""{"source": "walk", "field": "value", "type": {{Type("decimal")}} }""";
         string depth =
             $$"""{"source": "walk", "field": "depth", "type": {{Type("integer")}} }""";
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Query(
                 $$"""
@@ -300,12 +300,10 @@ public sealed class WideDecimalTranslationTests(ConversionDatabase database)
         );
     }
 
-    // The text of a decimal reads its operand several times, and asDecimal its
-    // text again for every rule of its spelling: a text of a decimal read from a
-    // text would be read thousands of times, which took PostgreSQL longer than
-    // the timeout of a command.
+    // The text of a decimal reads its operand once, so asDecimal, which reads its
+    // text for every rule of its spelling, does not repeat the operand's own.
     [Fact]
-    public void TextOverATextOfADecimalRunsInMemory()
+    public void TextOverATextOfADecimalIsTranslated()
     {
         string half = Arithmetic("add", Id, Dec("0.5"));
         string product = Arithmetic("multiply", half, Third);
@@ -318,10 +316,10 @@ public sealed class WideDecimalTranslationTests(ConversionDatabase database)
 
         foreach (string value in values)
         {
-            _ = Translation.Refused(_database, Grouped(value));
+            _ = Translation.Translated(_database, Grouped(value));
         }
 
-        _ = Translation.Refused(_database, Valued(Text(Parsed(Parsed(Third)))));
+        _ = Translation.Translated(_database, Valued(Text(Parsed(Parsed(Third)))));
     }
 
     [Fact]

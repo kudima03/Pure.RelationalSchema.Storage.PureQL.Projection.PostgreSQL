@@ -37,6 +37,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - modulo and integerDivide: PostgreSQL's numeric % is the exact remainder
 //   of the quotient truncated toward zero, and an exact multiple of the
 //   divisor divides exactly; bigint % -1 is 0.
+// - powers, roots, logarithms and trigonometry: the functions of
+//   PostgreSqlNumeric, which round their value once to 28 digits as the
+//   specification does (PostgreSQL's own compute fewer).
 // - round and truncate with digits: ROUND to that many places (half away
 //   from zero, or half to even, which the translator decides itself), scaled
 //   by an exact multiplication by a power of ten for a negative number of
@@ -58,10 +61,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   and padStart and padEnd to a computed length or with a computed fill:
 //   SPLIT_PART, REPEAT, REVERSE and LPAD have no shape the translator
 //   renders.
-// - asString of a decimal whose digits are not the specification's and cannot
-//   be computed again (Decimals).
-// - powers, roots, logarithms and trigonometry, correctly rounded to 28
-//   digits in the specification and computed by PostgreSQL to fewer.
 // - the parts and periods of a zone (the first instant of a local time, the
 //   zone database), and the months between, the month arithmetic and the
 //   datetime from parts of a zone.
@@ -345,15 +344,6 @@ internal static class Functions
         ] = Numbers.Round,
         [
             Key(
-                typeof(Math),
-                nameof(Math.Round),
-                typeof(decimal),
-                typeof(int),
-                typeof(MidpointRounding)
-            )
-        ] = Numbers.RoundToPlaces,
-        [
-            Key(
                 typeof(PureQLMath),
                 nameof(PureQLMath.Truncate),
                 typeof(decimal),
@@ -368,6 +358,50 @@ internal static class Functions
                 typeof(long)
             )
         ] = Numbers.Truncate,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Sqrt), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Exp), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Ln), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Log10), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Sin), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Cos), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Tan), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Asin), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Acos), typeof(decimal))] =
+            Decimals.Function,
+        [Key(typeof(PureQLMath), nameof(PureQLMath.Atan), typeof(decimal))] =
+            Decimals.Function,
+        [
+            Key(
+                typeof(PureQLMath),
+                nameof(PureQLMath.Power),
+                typeof(decimal),
+                typeof(decimal)
+            )
+        ] = Decimals.Function,
+        [
+            Key(
+                typeof(PureQLMath),
+                nameof(PureQLMath.Log),
+                typeof(decimal),
+                typeof(decimal)
+            )
+        ] = Decimals.Function,
+        [
+            Key(
+                typeof(PureQLMath),
+                nameof(PureQLMath.Atan2),
+                typeof(decimal),
+                typeof(decimal)
+            )
+        ] = Decimals.Function,
         [Key(typeof(PureQLTime), nameof(PureQLTime.Quarter), typeof(DateOnly))] =
             Temporal.Quarter,
         [Key(typeof(PureQLTime), nameof(PureQLTime.DayOfWeek), typeof(DateOnly))] =

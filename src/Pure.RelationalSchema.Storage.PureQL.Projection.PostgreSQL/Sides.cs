@@ -7,7 +7,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // a sum of the sides less that of the peers, which numeric adds exactly; the
 // smaller or the greater extreme; and a row on either side, or on both. An
 // average is the quotient of a sum and a count, which are read here
-// (Means).
+// (Decimals).
 internal sealed class Sides(ParameterExpression window, IReadOnlyList<Window> sides)
     : ExpressionVisitor
 {

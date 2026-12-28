@@ -19,6 +19,16 @@ internal sealed class Held(ParameterExpression window) : ExpressionVisitor
         return node is MethodCallExpression call && Root(call) == window;
     }
 
+    // Whether an expression rounds what a function of a window computes, or
+    // divides it (PostgreSqlNumeric), in a subquery that names it, where
+    // PostgreSQL computes no window function of the rows around it.
+    public static bool IsRounded(Expression node, ParameterExpression window)
+    {
+        Roundings roundings = new(window);
+        _ = roundings.Visit(node);
+        return roundings.Found;
+    }
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         if (!Is(node, window))
@@ -51,5 +61,24 @@ internal sealed class Held(ParameterExpression window) : ExpressionVisitor
             MemberExpression { Expression: ParameterExpression window } => window,
             _ => node,
         };
+    }
+
+    private sealed class Roundings(ParameterExpression window) : ExpressionVisitor
+    {
+        // Whether what is being visited is an operand of a rounding.
+        private bool _operand;
+
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= _operand && Is(node, window);
+
+            bool operand = _operand;
+            _operand |= node.Method.DeclaringType == typeof(PostgreSqlNumeric);
+            Expression visited = base.VisitMethodCall(node);
+            _operand = operand;
+            return visited;
+        }
     }
 }

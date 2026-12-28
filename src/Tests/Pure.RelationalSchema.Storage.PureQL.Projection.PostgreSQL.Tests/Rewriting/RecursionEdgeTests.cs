@@ -226,15 +226,16 @@ public sealed class RecursionEdgeTests
                 .Select(sample => sample.Name),
         ];
 
-    // A dataset of a dataset rewrites the tree twice: the second pass finds
-    // nothing left to rewrite.
     [Theory]
     [MemberData(nameof(Samples))]
-    public void RewritingARewrittenSampleTreeChangesNothing(string name)
+    public void DatasetOfADatasetRewritesASampleTreeOnce(string name)
     {
-        Expression once = RewrittenTree.Of(Sample.Named(name).Query).Tree;
+        PureQLQuery query = Sample.Named(name).Query;
 
-        Assert.Equal(TreeText.Of(once), TreeText.Of(Rewriter.Rewritten(once)));
+        Assert.Equal(
+            TreeText.Of(RewrittenTree.Of(query).Tree),
+            TreeText.Of(RewrittenTree.Of(query, true).Tree)
+        );
     }
 
     private static long Depth(Expression rewritten)

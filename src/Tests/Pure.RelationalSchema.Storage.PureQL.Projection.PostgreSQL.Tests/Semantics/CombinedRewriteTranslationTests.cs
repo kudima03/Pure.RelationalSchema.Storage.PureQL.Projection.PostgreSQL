@@ -5,8 +5,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 
 // Operators rewritten by different rules in one expression, over the rows of
 // a window: each rule takes what the others have written, so the statement
-// has exactly the result in memory, or the query stays there where one of
-// them needs digits PostgreSQL does not hold. Needs Docker.
+// has exactly the result in memory. Needs Docker.
 public sealed class CombinedRewriteTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
@@ -75,20 +74,6 @@ public sealed class CombinedRewriteTranslationTests(PostgreSqlDatabase database)
                         + $"{Over("average", "decimal", false, Id)}]"
                 )
             ),
-        ];
-
-    [Theory]
-    [MemberData(nameof(Translated))]
-    public void RulesTakeWhatTheOthersHaveWritten(string expression)
-    {
-        _ = Translation.Translated(_database, Valued(expression));
-    }
-
-    // truncate to computed digits divides, as far as the average and the
-    // statistics can tell, and the text of a statistic has no computation of
-    // its own (Decimals).
-    public static TheoryData<string> Kept =>
-        [
             Over("average", "decimal", true, Truncated(null)),
             Over("variancePopulation", "decimal", true, Truncated(null)),
             Op(
@@ -101,10 +86,10 @@ public sealed class CombinedRewriteTranslationTests(PostgreSqlDatabase database)
         ];
 
     [Theory]
-    [MemberData(nameof(Kept))]
-    public void DigitsNoRuleCanTellRunInMemory(string expression)
+    [MemberData(nameof(Translated))]
+    public void RulesTakeWhatTheOthersHaveWritten(string expression)
     {
-        _ = Translation.Refused(_database, Valued(expression));
+        _ = Translation.Translated(_database, Valued(expression));
     }
 
     // amount truncated to literal digits, or to those of the row's id.

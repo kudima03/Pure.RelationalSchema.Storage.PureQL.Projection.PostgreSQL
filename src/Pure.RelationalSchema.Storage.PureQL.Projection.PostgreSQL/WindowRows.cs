@@ -119,6 +119,89 @@ internal sealed class WindowRows
         );
     }
 
+    // A select of the rows of a window that are built again from the values it
+    // holds, filtered, sorted or cut in between, over those it holds: a derived
+    // table of the rows, which the translator writes below a select that rounds
+    // what a window computed, then has their names. null for any other call.
+    public static Expression? Selected(MethodCallExpression call)
+    {
+        List<MethodCallExpression> operators = [call];
+        Expression rows = call.Arguments.FirstOrDefault(call);
+
+        while (
+            rows is MethodCallExpression { Arguments.Count: 2 } read
+            && read.Method.DeclaringType == typeof(Queryable)
+            && Passing.Contains(read.Method.Name)
+        )
+        {
+            operators.Add(read);
+            rows = read.Arguments[0];
+        }
+
+        Type row = rows.Type.GetGenericArguments().FirstOrDefault(rows.Type);
+
+        return
+            call.Method.DeclaringType != typeof(Queryable)
+            || call.Method.Name != nameof(Queryable.Select)
+            || !Rebuilt(rows, out Expression held, out LambdaExpression? built)
+            || operators.Exists(read => !IsOverRow(read))
+            || !Rebased.Can(operators.Select(read => read.Arguments[1]), row)
+            ? null
+            : Enumerable
+                .Reverse(operators)
+                .Aggregate(
+                    held,
+                    (source, read) =>
+                        Over(
+                            read,
+                            source,
+                            new Rebased(
+                                row,
+                                held.Type.GetGenericArguments()[0],
+                                other => Read(built!, other)
+                            )
+                        )
+                );
+    }
+
+    // The operators that pass on the rows they read.
+    private static readonly HashSet<string> Passing =
+    [
+        nameof(Queryable.Where),
+        nameof(Queryable.OrderBy),
+        nameof(Queryable.OrderByDescending),
+        nameof(Queryable.ThenBy),
+        nameof(Queryable.ThenByDescending),
+        nameof(Queryable.Skip),
+        nameof(Queryable.Take),
+    ];
+
+    // Whether the argument of an operator is a number of rows or a lambda of one
+    // row.
+    private static bool IsOverRow(MethodCallExpression read)
+    {
+        return read.Arguments[1].Type == typeof(int)
+            || read.Arguments[1]
+                is UnaryExpression { Operand: LambdaExpression { Parameters.Count: 1 } };
+    }
+
+    // An operator over other rows.
+    private static Expression Over(
+        MethodCallExpression read,
+        Expression source,
+        Rebased moved
+    )
+    {
+        Type[] types = read.Method.GetGenericArguments();
+        types[0] = moved.Element;
+
+        return Expression.Call(
+            read.Method.GetGenericMethodDefinition().MakeGenericMethod(types),
+            source,
+            moved.Visit(read.Arguments[1])
+        );
+    }
+
     // Whether the rows are those of a window, or some of them, built again
     // from the values it holds (Passed).
     private static bool Rebuilt(
@@ -197,6 +280,43 @@ internal sealed class WindowRows
         );
     }
 
+    // The rows with values of each held beside it, computed once. PostgreSQL
+    // would write the values of a derived table again where they are read, but not
+    // those of one that numbers its rows.
+    public WindowRows Computing(
+        ParameterExpression row,
+        IReadOnlyList<(ParameterExpression Name, Expression Value)> values
+    )
+    {
+        Window none = new(
+            Expression.Parameter(
+                typeof(PostgreSqlWindow<>).MakeGenericType(_row),
+                "window"
+            ),
+            null,
+            null,
+            null
+        );
+        ParameterExpression number = Expression.Parameter(typeof(long), "number");
+
+        return Holding(
+            none,
+            row,
+            [
+                .. values,
+                (
+                    number,
+                    Expression.Call(
+                        typeof(PostgreSqlWindows),
+                        nameof(PostgreSqlWindows.RowNumber),
+                        [_row],
+                        none.Parameter
+                    )
+                ),
+            ]
+        );
+    }
+
     // The rows a window passes on, each a value of the query's row, of the
     // functions of the window and of the values held.
     public Expression Passed(Window window, ParameterExpression row, Expression value)
@@ -241,7 +361,10 @@ internal sealed class WindowRows
         ParameterExpression row
     )
     {
-        Rebased moved = new(_row, element.Type, _read);
+        Rebased moved = new(_row, element.Type, _read)
+        {
+            Beside = other => _names.Zip(_held(other)),
+        };
         moved.Set(row, _read(element));
         moved.Set(
             window.Parameter,

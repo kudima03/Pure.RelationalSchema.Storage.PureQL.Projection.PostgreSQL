@@ -32,7 +32,7 @@ public sealed class FunctionEdgeTests
             },
             {
                 v => PureQLMath.Round(v.Decimal, 27L, MidpointRounding.ToEven),
-                "(object)Decimal.Parse(Math.Round(Math.Round(v.Decimal, 27, MidpointRounding.ToEven), (int)27, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
+                "(object)Math.Round(v.Decimal, 27, MidpointRounding.ToEven)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, 0L, MidpointRounding.AwayFromZero),
@@ -40,11 +40,11 @@ public sealed class FunctionEdgeTests
             },
             {
                 v => PureQLMath.Round(v.Decimal, -1L, MidpointRounding.ToEven),
-                "(object)(Math.Round((v.Decimal * 0.1m), 0, MidpointRounding.ToEven) * 10m)"
+                "(object)PostgreSqlNumeric.Round((Math.Round((v.Decimal * 0.1m), 0, MidpointRounding.ToEven) * 10m))"
             },
             {
                 v => PureQLMath.Round(v.Decimal, -28L, MidpointRounding.AwayFromZero),
-                "(object)(Math.Round((v.Decimal * 0.0000000000000000000000000001m), 0, MidpointRounding.AwayFromZero) * 10000000000000000000000000000m)"
+                "(object)PostgreSqlNumeric.Round((Math.Round((v.Decimal * 0.0000000000000000000000000001m), 0, MidpointRounding.AwayFromZero) * 10000000000000000000000000000m))"
             },
             {
                 v => PureQLMath.Round(v.Decimal, long.MaxValue, MidpointRounding.ToEven),
@@ -70,20 +70,20 @@ public sealed class FunctionEdgeTests
             { v => PureQLMath.Truncate(v.Integer, long.MaxValue), "(object)v.Integer" },
             {
                 v => PureQLMath.Truncate(v.Decimal, 27L),
-                "(object)Decimal.Parse(Math.Round((v.Decimal - (v.Decimal % 0.000000000000000000000000001m)), (int)27, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 0.000000000000000000000000001m)))"
             },
             { v => PureQLMath.Truncate(v.Decimal, 28L), "(object)v.Decimal" },
             {
                 v => PureQLMath.Truncate(v.Decimal, 0L),
-                "(object)(v.Decimal - (v.Decimal % 1m))"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 1m)))"
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, -28L),
-                "(object)(v.Decimal - (v.Decimal % 10000000000000000000000000000m))"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 10000000000000000000000000000m)))"
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, Bound.Digits * -1L),
-                "(object)(v.Decimal - (v.Decimal % 100m))"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 100m)))"
             },
             {
                 v => PureQLMath.Round(v.Integer, -29L, MidpointRounding.AwayFromZero),
@@ -116,7 +116,7 @@ public sealed class FunctionEdgeTests
                         PureQLMath.Modulo(v.Decimal, 3m),
                         PureQLMath.Truncate(v.Decimal2, 1L)
                     ),
-                "(object)(long)(((v.Decimal % 3m) - ((v.Decimal % 3m) % Decimal.Parse(Math.Round((v.Decimal2 - (v.Decimal2 % 0.1m)), (int)1, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture))) / Decimal.Parse(Math.Round((v.Decimal2 - (v.Decimal2 % 0.1m)), (int)1, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture))"
+                "(object)(long)PostgreSqlNumeric.Divide(((v.Decimal % 3m) - ((v.Decimal % 3m) % PostgreSqlNumeric.Round((v.Decimal2 - (v.Decimal2 % 0.1m))))), PostgreSqlNumeric.Round((v.Decimal2 - (v.Decimal2 % 0.1m))))"
             },
             {
                 v =>
@@ -158,13 +158,13 @@ public sealed class FunctionEdgeTests
         {
             {
                 v => PureQLMath.Truncate(v.Decimal, v.Integer),
-                $"(object)((v.Decimal - (v.Decimal % {Unit("v.Integer", 28)})) / 1m)"
+                $"(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % {Unit("v.Integer", 28)})))"
             },
             {
                 v => PureQLMath.Truncate(v.Integer, Bound.Digits + v.Other2),
-                "(object)(long)((decimal)v.Integer - ((decimal)v.Integer % "
+                "(object)(long)PostgreSqlNumeric.Round(((decimal)v.Integer - ((decimal)v.Integer % "
                     + Unit("(FunctionEdgeTests.Bound.Digits + v.Other2)", 0)
-                    + "))"
+                    + ")))"
             },
             {
                 v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.ToEven),
@@ -177,24 +177,11 @@ public sealed class FunctionEdgeTests
             {
                 v =>
                     PureQLMath.Round(v.Decimal, v.Integer, MidpointRounding.AwayFromZero),
-                "(object)((Math.Round((v.Decimal * "
+                "(object)PostgreSqlNumeric.Round((Math.Round((v.Decimal * "
                     + Scale("v.Integer", 28)
                     + "), 0, MidpointRounding.AwayFromZero) * "
                     + Unit("v.Integer", 28)
-                    + ") / 1m)"
-            },
-            {
-                v =>
-                    Math.Round(
-                        v.Decimal,
-                        (int)Math.Min(v.Integer, 28L),
-                        MidpointRounding.ToEven
-                    ),
-                "(object)((Math.Round((v.Decimal * "
-                    + Large("(long)(int)Math.Min(v.Integer, 28L)")
-                    + "), 0, MidpointRounding.ToEven) * "
-                    + Small("(long)(int)Math.Min(v.Integer, 28L)")
-                    + ") / 1m)"
+                    + "))"
             },
             { v => (decimal)Math.Pow(10, -v.Integer), $"(object){Large("-v.Integer")}" },
         };

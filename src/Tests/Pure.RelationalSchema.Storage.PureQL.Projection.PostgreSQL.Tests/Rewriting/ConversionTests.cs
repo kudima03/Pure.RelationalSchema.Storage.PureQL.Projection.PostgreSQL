@@ -27,11 +27,27 @@ public sealed class ConversionTests
             },
             {
                 v => PureQLConversions.AsString(decimal.Parse(v.Text)),
-                "Math.Round(Math.Round((Decimal.Parse(v.Text) + (((((Decimal.Parse(v.Text) % 0.0000000000000000000000000002m) + 0.0000000000000000000000000002m) % 0.0000000000000000000000000002m) - 0.0000000000000000000000000001m) * 0.0000000000000000000000000001m)), (int)28, MidpointRounding.AwayFromZero), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+                "Math.Round(Decimal.Parse(v.Text), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
             },
             {
                 v => PureQLConversions.AsString(decimal.Parse(v.Text) + 1m),
-                "Math.Round(Math.Round((Math.Round((Decimal.Parse(v.Text) + (((((Decimal.Parse(v.Text) % 0.0000000000000000000000000002m) + 0.0000000000000000000000000002m) % 0.0000000000000000000000000002m) - 0.0000000000000000000000000001m) * 0.0000000000000000000000000001m)), (int)28, MidpointRounding.AwayFromZero) + 1m), (((Math.Abs((Math.Round((Decimal.Parse(v.Text) + (((((Decimal.Parse(v.Text) % 0.0000000000000000000000000002m) + 0.0000000000000000000000000002m) % 0.0000000000000000000000000002m) - 0.0000000000000000000000000001m) * 0.0000000000000000000000000001m)), (int)28, MidpointRounding.AwayFromZero) + 1m)) * 2m) < 19999999999999999999999999999m) ? (29 - (Math.Truncate(Math.Abs((Math.Round((Decimal.Parse(v.Text) + (((((Decimal.Parse(v.Text) % 0.0000000000000000000000000002m) + 0.0000000000000000000000000002m) % 0.0000000000000000000000000002m) - 0.0000000000000000000000000001m) * 0.0000000000000000000000000001m)), (int)28, MidpointRounding.AwayFromZero) + 1m))) * 10m).ToString().Length) : Int32.Parse(\"a decimal of magnitude 10^28 or more\", NumberStyles.Integer, Decimals.Invariant)), MidpointRounding.AwayFromZero), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+                "Math.Round(PostgreSqlNumeric.Round((Decimal.Parse(v.Text) + 1m)), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+            },
+            {
+                v => PureQLConversions.AsString(v.Number),
+                "Math.Round(v.Number, 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+            },
+            {
+                v => PureQLConversions.AsString(PureQLMath.Sqrt(decimal.Parse(v.Text))),
+                "Math.Round(PostgreSqlNumeric.Sqrt(Decimal.Parse(v.Text)), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+            },
+            {
+                v => PureQLConversions.AsString(v.Numbers.Sum(v.Selector) + 1m),
+                "Math.Round(PostgreSqlNumeric.Round((PostgreSqlNumeric.Round(v.Numbers.Sum(v.Selector)) + 1m)), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
+            },
+            {
+                v => PureQLConversions.AsString(v.Truth ? 1m : v.Number),
+                "Math.Round((v.Truth ? 1m : v.Number), 28, MidpointRounding.AwayFromZero).ToString().TrimEnd('0').TrimEnd('.')"
             },
         };
 
@@ -43,28 +59,6 @@ public sealed class ConversionTests
     )
     {
         Assert.Equal(shape, TreeText.Of(Rewriter.Rewritten(call.Body)));
-    }
-
-    // Decimals nothing says the digits of: a value from outside the tree, a
-    // double, a function PostgreSQL computes otherwise, and hand-written
-    // aggregates of values and of a captured delegate.
-    public static TheoryData<Expression<Func<Values, object>>> Kept =>
-        [
-            v => PureQLConversions.AsString(v.Number),
-            v => PureQLConversions.AsString((decimal)v.Double),
-            v => PureQLConversions.AsString(PureQLMath.Sqrt(decimal.Parse(v.Text))),
-            v => PureQLConversions.AsString(Math.Abs(v.Number)),
-            v => PureQLConversions.AsString(v.Numbers.Sum()),
-            v => PureQLConversions.AsString(v.Numbers.Sum(v.Selector) + 1m),
-            v => PureQLConversions.AsString(1m + v.Numbers.Max()),
-            v => PureQLConversions.AsString(v.Truth ? 1m : v.Number),
-        ];
-
-    [Theory]
-    [MemberData(nameof(Kept))]
-    public void DecimalOfUnknownDigitsIsKept(Expression<Func<Values, object>> call)
-    {
-        Assert.Equal(TreeText.Of(call.Body), TreeText.Of(Rewriter.Rewritten(call.Body)));
     }
 
     [Fact]

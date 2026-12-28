@@ -35,19 +35,19 @@ public sealed class FunctionTests
             { v => PureQLMath.Modulo(v.Decimal, 0.05m), "(object)(v.Decimal % 0.05m)" },
             {
                 v => PureQLMath.IntegerDivide(v.Decimal, v.Decimal2),
-                "(object)(long)((v.Decimal - (v.Decimal % v.Decimal2)) / v.Decimal2)"
+                "(object)(long)PostgreSqlNumeric.Divide((v.Decimal - (v.Decimal % v.Decimal2)), v.Decimal2)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.AwayFromZero),
-                "(object)Decimal.Parse(Math.Round(v.Decimal, 2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
+                "(object)Math.Round(v.Decimal, 2, MidpointRounding.AwayFromZero)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, Bound.Digits, Bound.Mode),
-                "(object)Decimal.Parse(Math.Round(Math.Round(v.Decimal, 2, MidpointRounding.ToEven), (int)2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
+                "(object)Math.Round(v.Decimal, 2, MidpointRounding.ToEven)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, -2L, MidpointRounding.AwayFromZero),
-                "(object)(Math.Round((v.Decimal * 0.01m), 0, MidpointRounding.AwayFromZero) * 100m)"
+                "(object)PostgreSqlNumeric.Round((Math.Round((v.Decimal * 0.01m), 0, MidpointRounding.AwayFromZero) * 100m))"
             },
             {
                 v => PureQLMath.Round(v.Decimal, 28L, MidpointRounding.AwayFromZero),
@@ -63,11 +63,11 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, 2L),
-                "(object)Decimal.Parse(Math.Round((v.Decimal - (v.Decimal % 0.01m)), (int)2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 0.01m)))"
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, -2L),
-                "(object)(v.Decimal - (v.Decimal % 100m))"
+                "(object)PostgreSqlNumeric.Round((v.Decimal - (v.Decimal % 100m)))"
             },
             { v => PureQLMath.Truncate(v.Decimal, 30L), "(object)v.Decimal" },
             {
@@ -75,6 +75,55 @@ public sealed class FunctionTests
                 "(object)(v.Integer - (v.Integer % 1000L))"
             },
             { v => PureQLMath.Truncate(v.Integer, 0L), "(object)v.Integer" },
+            {
+                v => PureQLMath.Sqrt(v.Decimal),
+                "(object)PostgreSqlNumeric.Sqrt(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Exp(v.Decimal),
+                "(object)PostgreSqlNumeric.Exp(v.Decimal)"
+            },
+            { v => PureQLMath.Ln(v.Decimal), "(object)PostgreSqlNumeric.Ln(v.Decimal)" },
+            {
+                v => PureQLMath.Log10(v.Decimal),
+                "(object)PostgreSqlNumeric.Log10(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Sin(v.Decimal),
+                "(object)PostgreSqlNumeric.Sin(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Cos(v.Decimal),
+                "(object)PostgreSqlNumeric.Cos(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Tan(v.Decimal),
+                "(object)PostgreSqlNumeric.Tan(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Asin(v.Decimal),
+                "(object)PostgreSqlNumeric.Asin(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Acos(v.Decimal),
+                "(object)PostgreSqlNumeric.Acos(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Atan(v.Decimal),
+                "(object)PostgreSqlNumeric.Atan(v.Decimal)"
+            },
+            {
+                v => PureQLMath.Power(v.Decimal, v.Decimal2),
+                "(object)PostgreSqlNumeric.Power(v.Decimal, v.Decimal2)"
+            },
+            {
+                v => PureQLMath.Log(v.Decimal, v.Decimal2),
+                "(object)PostgreSqlNumeric.Log(v.Decimal, v.Decimal2)"
+            },
+            {
+                v => PureQLMath.Atan2(v.Decimal, v.Decimal2),
+                "(object)PostgreSqlNumeric.Atan2(v.Decimal, v.Decimal2)"
+            },
             {
                 v => PureQLTime.Quarter(v.Date),
                 "(object)(long)(((v.Date.Month - 1) / 3) + 1)"
@@ -101,7 +150,7 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLTime.TimeFromParts(v.Integer, v.Other2, v.Decimal),
-                "(object)new TimeOnly(checked((int)v.Integer), (((v.Decimal >= 0m) && (Math.Round(v.Decimal, (int)6, MidpointRounding.AwayFromZero) < 60m)) ? checked((int)v.Other2) : -1)).Add(TimeSpan.FromTicks((long)(Math.Round(v.Decimal, (int)6, MidpointRounding.AwayFromZero) * 10000000m)))"
+                "(object)new TimeOnly(checked((int)v.Integer), (((v.Decimal >= 0m) && (Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) < 60m)) ? checked((int)v.Other2) : -1)).Add(TimeSpan.FromTicks((long)(Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) * 10000000m)))"
             },
             {
                 v => PureQLTime.Microsecond(v.Time),
@@ -186,12 +235,9 @@ public sealed class FunctionTests
             v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
             v => PureQLText.MatchesRegex(v.Text, "a+"),
-            v => PureQLConversions.AsString(v.Decimal),
             v => PureQLConversions.AsString(true),
             v => PureQLConversions.AsInteger("5"),
-            v => PureQLMath.Power(v.Decimal, 2m),
-            v => PureQLMath.Sqrt(v.Decimal),
-            v => PureQLMath.Sin(v.Decimal),
+            v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToEven),
             v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.ToZero),
             v => PureQLTime.StartOfMonth(v.Instant, "Europe/Berlin"),
             v => PureQLTime.LocalDate(v.Instant, "Europe/Berlin"),

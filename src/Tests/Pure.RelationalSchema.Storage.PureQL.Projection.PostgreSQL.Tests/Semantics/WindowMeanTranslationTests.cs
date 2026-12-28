@@ -159,9 +159,9 @@ public sealed class WindowMeanTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // PostgreSQL rounds the quotients an average is of at another digit.
+    // Each quotient is rounded to 28 digits before the average of them.
     [Fact]
-    public void AverageOfQuotientsRunsInMemory()
+    public void AverageOfQuotientsIsOfTheRoundedOnes()
     {
         string quotient =
             "{\"operator\": \"divide\", \"type\": "
@@ -172,20 +172,22 @@ public sealed class WindowMeanTranslationTests(PostgreSqlDatabase database)
             + Literal("integer", "7")
             + "]}";
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
-            Selected([Aggregate("average", Windows[0], Nullable(quotient))])
+            Selected([
+                .. Windows.Select(over => Aggregate("average", over, Nullable(quotient))),
+            ])
         );
     }
 
     // The same quotients read from a column of a subquery: selected as it is,
     // through a window of its own, or of a group.
     [Theory]
-    [InlineData("quotient", false)]
-    [InlineData("sum", false)]
-    [InlineData("mean", true)]
-    [InlineData("id", true)]
-    public void AverageOfAColumnOfQuotientsRunsInMemory(string column, bool translated)
+    [InlineData("quotient")]
+    [InlineData("sum")]
+    [InlineData("mean")]
+    [InlineData("id")]
+    public void AverageOfAColumnOfQuotientsIsOfTheRoundedOnes(string column)
     {
         string quotient =
             "{\"operator\": \"divide\", \"type\": "
@@ -232,9 +234,7 @@ public sealed class WindowMeanTranslationTests(PostgreSqlDatabase database)
             """
         );
 
-        _ = translated
-            ? Translation.Translated(_database, query)
-            : Translation.Refused(_database, query);
+        _ = Translation.Translated(_database, query);
     }
 
     private static string NonNull(string name, string selector, string over)

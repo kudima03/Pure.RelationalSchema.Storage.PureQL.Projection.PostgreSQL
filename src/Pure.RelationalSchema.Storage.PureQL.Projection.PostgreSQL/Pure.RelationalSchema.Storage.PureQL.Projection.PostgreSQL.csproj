@@ -20,7 +20,7 @@
   <ItemGroup>
     <PackageReference
       Include="Linq.Expressions.Translation.PostgreSql"
-      Version="0.1.0-preview.0.11.4"
+      Version="0.1.0-preview.0.12.0"
     />
     <PackageReference Include="Pure.Collections.Generic" Version="0.1.0-preview.4.0.0" />
     <PackageReference Include="Pure.RelationalSchema.HashCodes" Version="4.0.0" />

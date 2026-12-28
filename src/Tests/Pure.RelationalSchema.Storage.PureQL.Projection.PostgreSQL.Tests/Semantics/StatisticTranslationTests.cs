@@ -5,7 +5,7 @@ using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Da
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
-// The statistics that are one quotient of exact sums over the readings,
+// The statistics that are one quotient of exact sums, or its root, over the readings,
 // translated, with exactly the interpreter's results in memory: over a
 // group, over all rows of a total and of a plain query and over the frame of
 // a window; of values whose sums need more digits than a decimal holds, of
@@ -15,12 +15,19 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
-    private static readonly string[] OfOne = ["variancePopulation", "varianceSample"];
+    private static readonly string[] OfOne =
+    [
+        "variancePopulation",
+        "varianceSample",
+        "standardDeviationPopulation",
+        "standardDeviationSample",
+    ];
 
     private static readonly string[] OfTwo =
     [
         "covariancePopulation",
         "covarianceSample",
+        "correlation",
         "regressionSlope",
         "regressionIntercept",
         "regressionRSquared",
@@ -258,22 +265,25 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // 4 / 3 has 29 digits in PostgreSQL and 28 in the specification, so a
-    // statistic of it, or of a mean, would end in another digit.
+    // 4 / 3 is rounded to 28 digits before the sums of it.
     [Fact]
-    public void StatisticOfAQuotientRunsInMemory()
+    public void StatisticOfAQuotientIsOfTheRoundedOne()
     {
-        foreach (PureQLQuery query in Queries(Third, Third))
+        foreach (string other in new[] { Third, Field("id") })
         {
-            _ = Translation.Refused(_database, query);
+            foreach (PureQLQuery query in Queries(Third, other))
+            {
+                _ = Translation.Translated(_database, query);
+            }
         }
     }
 
     [Theory]
-    [InlineData("average", false)]
-    [InlineData("sum", true)]
-    [InlineData("varianceSample", true)]
-    public void StatisticOfASubquery(string aggregate, bool translated)
+    [InlineData("average")]
+    [InlineData("sum")]
+    [InlineData("varianceSample")]
+    [InlineData("standardDeviationSample")]
+    public void StatisticOfASubqueryIsTranslated(string aggregate)
     {
         string type = Type("decimal", true);
         string total = aggregate == "sum" ? Type("decimal") : type;
@@ -294,9 +304,7 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
             """
         );
 
-        _ = translated
-            ? Translation.Translated(_database, query)
-            : Translation.Refused(_database, query);
+        _ = Translation.Translated(_database, query);
     }
 
     // Groups filtered and sorted by a statistic, beside other aggregates, more
@@ -316,12 +324,12 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
     // The mean each group reads is of a subquery, also where the groups are
     // filtered and sorted before they are projected.
     [Fact]
-    public void StatisticOfAMeanInEveryClauseOfAGroupedQueryRunsInMemory()
+    public void StatisticOfAMeanInEveryClauseOfAGroupedQueryIsTranslated()
     {
         string mean =
             $$"""{"source": "s", "field": "v", "type": {{Type("decimal", true)}} }""";
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Sorted(
                 "s",
@@ -346,7 +354,6 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // A condition only compares the quotient.
     [Fact]
     public void StatisticOfRowsAQuotientFiltersIsTranslated()
     {
@@ -369,29 +376,19 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // A square root, or the order of the values, is not one quotient.
+    // The order of the values is no quotient.
     [Theory]
-    [InlineData("standardDeviationPopulation")]
-    [InlineData("standardDeviationSample")]
     [InlineData("median")]
     [InlineData("mode")]
-    [InlineData("correlation")]
     public void OtherStatisticRunsInMemory(string name)
     {
         _ = Translation.Refused(
             _database,
-            Total([
-                Statistic(
-                    name,
-                    Field("amount"),
-                    name == "correlation" ? Field("n") : "",
-                    ""
-                ),
-            ])
+            Total([Statistic(name, Field("amount"), "", "")])
         );
     }
 
-    // The seven statistics of x, and of y and x, over every kind of rows.
+    // The statistics of x, and of y and x, over every kind of rows.
     private static IEnumerable<PureQLQuery> Queries(string x, string y, string rest = "")
     {
         IReadOnlyList<string> All(string over, bool total = false)

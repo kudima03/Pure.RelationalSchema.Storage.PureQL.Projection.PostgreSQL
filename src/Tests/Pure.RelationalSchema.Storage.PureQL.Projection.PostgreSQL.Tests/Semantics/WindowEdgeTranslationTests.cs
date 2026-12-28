@@ -1008,33 +1008,101 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The translator refuses the minimum and the maximum of strings and uuids,
-    // which then run in memory.
-    [Theory]
-    [InlineData("min", "string", "label")]
-    [InlineData("max", "string", "label")]
-    [InlineData("min", "uuid", "uid")]
-    [InlineData("max", "uuid", "uid")]
-    public void ExtremeOfStringsAndUuidsOverAWindowRunsInMemory(
-        string function,
-        string type,
-        string field
-    )
+    // Each window is a level of the rows' tuple, and a column of a derived table
+    // is named by the path of its value: PostgreSQL keeps 63 bytes of it.
+    [Fact]
+    public void ManyWindowsOfRoundedValuesAreTranslated()
     {
-        _ = Translation.Refused(
-            _database,
-            Valued(
-                "{\"operator\": \""
-                    + function
+        string over =
+            ", \"over\": {\"partitionBy\": ["
+            + Field("grp")
+            + "], \"orderBy\": [{\"expression\": "
+            + Field("id")
+            + "}]";
+        string product =
+            "{\"operator\": \"divide\", \"type\": "
+            + Type("decimal", true)
+            + ", \"values\": ["
+            + Field("amount")
+            + ", "
+            + Literal("integer", "7")
+            + "]}";
+        string[] names =
+        [
+            "sum",
+            "average",
+            "max",
+            "varianceSample",
+            "standardDeviationSample",
+        ];
+        int[] sizes = [1, 2, 3];
+        string[] windows =
+        [
+            .. names.SelectMany(name =>
+                sizes.Select(rows =>
+                    "{\"operator\": \""
+                    + name
                     + "\", \"type\": "
-                    + Type(type)
+                    + Type("decimal", name != "sum")
                     + ", \"selector\": "
-                    + Field(field)
-                    + ", \"over\": {\"partitionBy\": ["
-                    + Field("grp")
-                    + "]}}"
+                    + product
+                    + over
+                    + ", \"frame\": {\"preceding\": "
+                    + rows
+                    + "}}}"
+                )
+            ),
+            "{\"operator\": \"percentRank\", \"type\": " + Type("decimal") + over + "}}",
+        ];
+        string columns = string.Join(
+            ", ",
+            windows.Select(
+                (value, index) => $"{{\"alias\": \"v{index}\", \"expression\": {value}}}"
             )
         );
+
+        _ = Translation.Translated(
+            _database,
+            Query(
+                "{\"from\": {\"entity\": \"t.readings\"}, \"select\": ["
+                    + columns
+                    + "], \"orderBy\": [{\"expression\": "
+                    + Field("id")
+                    + "}]}"
+            )
+        );
+    }
+
+    // The translator refuses the minimum and the maximum of strings, which then
+    // run in memory, but not those of uuids.
+    [Theory]
+    [InlineData("min", "string", "label", QueryExecution.InMemory)]
+    [InlineData("max", "string", "label", QueryExecution.InMemory)]
+    [InlineData("min", "uuid", "uid", QueryExecution.Translated)]
+    [InlineData("max", "uuid", "uid", QueryExecution.Translated)]
+    public void ExtremeOfStringsOverAWindowRunsInMemory(
+        string function,
+        string type,
+        string field,
+        QueryExecution execution
+    )
+    {
+        PureQLQuery query = Valued(
+            "{\"operator\": \""
+                + function
+                + "\", \"type\": "
+                + Type(type)
+                + ", \"selector\": "
+                + Field(field)
+                + ", \"over\": {\"partitionBy\": ["
+                + Field("grp")
+                + "]}}"
+        );
+
+        _ =
+            execution == QueryExecution.Translated
+                ? Translation.Translated(_database, query)
+                : Translation.Refused(_database, query);
     }
 
     // A window is computed over the rows the filter keeps, before the order

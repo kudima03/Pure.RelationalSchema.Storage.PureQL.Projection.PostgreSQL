@@ -6,7 +6,7 @@ using Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
-// One division of two exact numerics (Ratio), computed by PostgreSQL over
+// One division of two exact numerics (Decimals.Divide), computed by PostgreSQL over
 // rows of a VALUES list, against the specification's rounding computed here
 // in big integers: half away from zero, once, to the most decimal places
 // that fit 28 digits. A row is (a, b, c, d), the quotient (a b + c) / d.
@@ -75,7 +75,7 @@ public sealed class RatioTranslationTests(PostgreSqlDatabase database)
 
     // Quotients just below 1.2345678901234567890123456785, whose 29th digit
     // is a 4 that nines follow, with the point after each digit: the division
-    // of a tree, rounded to the 29 digits of a System.Decimal, goes up to
+    // of C#, rounded to the 29 digits of a System.Decimal, goes up to
     // ...85, and the interpreter's 28 digits of that go up again.
     [Fact]
     public void QuotientTwoRoundingsTakeUpIsRoundedDown()
@@ -113,13 +113,10 @@ public sealed class RatioTranslationTests(PostgreSqlDatabase database)
             System.Globalization.CultureInfo.InvariantCulture
         );
 
-        AssertRoundedOnce(
-            [
-                (whole, 1m, 0m, 1m),
-                (whole, 1m, Math.Sign(whole) * 0.4999999999999999999999999999m, 1m),
-            ],
-            Bounded
-        );
+        AssertRoundedOnce([
+            (whole, 1m, 0m, 1m),
+            (whole, 1m, Math.Sign(whole) * 0.4999999999999999999999999999m, 1m),
+        ]);
     }
 
     // 10^28 - 1/2 rounds to 10^28, which no decimal of the specification is.
@@ -136,22 +133,12 @@ public sealed class RatioTranslationTests(PostgreSqlDatabase database)
                         (sign * 9999999999999999999999999999m, 1m, sign * rest, 1m),
                         (1m, 1m, 1m, 1m),
                     ],
-                    Bounded
+                    Decimals.Divide
                 )
             );
 
-            Assert.Equal(PostgresErrorCodes.NumericValueOutOfRange, failure.SqlState);
+            Assert.Equal(PostgresErrorCodes.InvalidTextRepresentation, failure.SqlState);
         }
-    }
-
-    private static Expression Once(Expression dividend, Expression divisor)
-    {
-        return Ratio.Of(dividend, divisor, 1);
-    }
-
-    private static Expression Bounded(Expression dividend, Expression divisor)
-    {
-        return Ratio.Bounded(dividend, divisor, 1);
     }
 
     // A decimal read from the store as the interpreter rounds it.
@@ -161,8 +148,7 @@ public sealed class RatioTranslationTests(PostgreSqlDatabase database)
     }
 
     private void AssertRoundedOnce(
-        IReadOnlyList<(decimal, decimal, decimal, decimal)> rows,
-        Func<Expression, Expression, Expression>? quotient = null
+        IReadOnlyList<(decimal, decimal, decimal, decimal)> rows
     )
     {
         List<(decimal A, decimal B, decimal C, decimal D)> held =
@@ -173,7 +159,7 @@ public sealed class RatioTranslationTests(PostgreSqlDatabase database)
         Assert.NotEmpty(held);
         Assert.Equal(
             held.Select(row => Rounded(row)!.Value),
-            Computed(held, quotient ?? Once)
+            Computed(held, Decimals.Divide)
         );
     }
 

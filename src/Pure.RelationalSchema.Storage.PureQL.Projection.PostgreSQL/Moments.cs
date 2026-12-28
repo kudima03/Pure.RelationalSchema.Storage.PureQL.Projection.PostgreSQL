@@ -1,31 +1,22 @@
 using System.Linq.Expressions;
-using System.Reflection;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
 // What a statistic is computed from, each exact in PostgreSQL: the number n
 // of its values x, their sum and the sum of their squares; of its pairs
 // (y, x), as the interpreter pairs the operands (left and right, y and x),
-// also those of y and the sum of their products. And the seven statistics as
-// one quotient of them (Ratio), as PureQLAggregates divides them:
+// also those of y and the sum of their products. And the ten statistics as one
+// quotient of them, or the root of one, as PureQLAggregates computes them:
 //
 //   spread(x) = n sum(xx) - sum(x)^2, n^2 times the population variance;
 //   product = n sum(yx) - sum(y) sum(x), n^2 times the population covariance.
 //
-// A value has at most 28 decimal places, as every decimal of the
-// specification: one PostgreSQL holds in more (known gap #19, a product of
-// two) is rounded to them, so that a spread and a product have at most 56,
-// and each quotient below knows by how many powers of 10^28 Ratio has to
-// scale its sides to leave them at most 28.
+// The quotient and the root are PostgreSqlNumeric's, of the exact sums, rounded
+// once. A value has at most 28 decimal places, as every decimal of the
+// specification, and is rounded to them, which changes none: the translator
+// rounds a sum of values PostgreSqlNumeric rounded, and is not to round these.
 internal sealed class Moments
 {
-    private const int Places = 28;
-
-    private static readonly MethodInfo Round = typeof(Math).GetMethod(
-        nameof(Math.Round),
-        [typeof(decimal), typeof(int), typeof(MidpointRounding)]
-    )!;
-
     private readonly IReadOnlyList<Expression> _sums;
 
     private Moments(IReadOnlyList<Expression> sums)
@@ -101,6 +92,17 @@ internal sealed class Moments
         return moments.Mean(moments.SpreadOfX, 1);
     }
 
+    // The square root of the exact variance, which is not rounded before it.
+    public static Expression StandardDeviationPopulation(Moments moments)
+    {
+        return moments.Mean(moments.SpreadOfX, 0, Decimals.Sqrt);
+    }
+
+    public static Expression StandardDeviationSample(Moments moments)
+    {
+        return moments.Mean(moments.SpreadOfX, 1, Decimals.Sqrt);
+    }
+
     public static Expression CovariancePopulation(Moments moments)
     {
         return moments.Mean(moments.Product, 0);
@@ -111,23 +113,44 @@ internal sealed class Moments
         return moments.Mean(moments.Product, 1);
     }
 
+    // product / sqrt(spread(x) spread(y)): the root of the square of it, with
+    // its sign; null where every x or every y is the same.
+    public static Expression Correlation(Moments moments)
+    {
+        Expression root = Decimals.Sqrt(
+            Expression.Multiply(moments.Product, moments.Product),
+            Expression.Multiply(moments.SpreadOfX, moments.SpreadOfY)
+        );
+
+        return Unless(
+            Expression.OrElse(
+                Expression.Equal(moments.SpreadOfX, Zero),
+                Expression.Equal(moments.SpreadOfY, Zero)
+            ),
+            Expression.Condition(
+                Expression.LessThan(moments.Product, Zero),
+                Expression.Negate(root),
+                root
+            )
+        );
+    }
+
     // product / spread(x), null where every x is the same.
     public static Expression RegressionSlope(Moments moments)
     {
-        return moments.Regression(Ratio.Bounded(moments.Product, moments.SpreadOfX, 1));
+        return moments.Regression(Decimals.Divide(moments.Product, moments.SpreadOfX));
     }
 
     // (sum(y) spread(x) - product sum(x)) / (n spread(x)).
     public static Expression RegressionIntercept(Moments moments)
     {
         return moments.Regression(
-            Ratio.Bounded(
+            Decimals.Divide(
                 Expression.Subtract(
                     Expression.Multiply(moments.Y, moments.SpreadOfX),
                     Expression.Multiply(moments.Product, moments.X)
                 ),
-                Expression.Multiply(moments.Count, moments.SpreadOfX),
-                2
+                Expression.Multiply(moments.Count, moments.SpreadOfX)
             )
         );
     }
@@ -140,10 +163,9 @@ internal sealed class Moments
             Expression.Condition(
                 Expression.Equal(moments.SpreadOfY, Zero),
                 Expression.Constant(1m),
-                Ratio.Of(
+                Decimals.Divide(
                     Expression.Multiply(moments.Product, moments.Product),
-                    Expression.Multiply(moments.SpreadOfX, moments.SpreadOfY),
-                    3
+                    Expression.Multiply(moments.SpreadOfX, moments.SpreadOfY)
                 )
             )
         );
@@ -154,6 +176,16 @@ internal sealed class Moments
     // dividend / (n (n - less)), null where n is not above less.
     private Expression Mean(Expression dividend, int less)
     {
+        return Mean(dividend, less, Decimals.Divide);
+    }
+
+    // The function of dividend and n (n - less).
+    private Expression Mean(
+        Expression dividend,
+        int less,
+        Func<Expression, Expression, Expression> function
+    )
+    {
         Expression rest =
             less == 0
                 ? Count
@@ -161,7 +193,7 @@ internal sealed class Moments
 
         return Unless(
             Expression.LessThanOrEqual(Count, Expression.Constant((decimal)less)),
-            Ratio.Bounded(dividend, Expression.Multiply(Count, rest), 1)
+            function(dividend, Expression.Multiply(Count, rest))
         );
     }
 
@@ -197,11 +229,10 @@ internal sealed class Moments
 
     private static Expression Decimal(Expression operand)
     {
-        return Expression.Call(
-            Round,
+        return Numbers.Rounded(
             Expression.Property(operand, nameof(Nullable<>.Value)),
-            Numbers.Fixed(Places),
-            Expression.Constant(MidpointRounding.AwayFromZero)
+            Numbers.Places,
+            MidpointRounding.AwayFromZero
         );
     }
 }

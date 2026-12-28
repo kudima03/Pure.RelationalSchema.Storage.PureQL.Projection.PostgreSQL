@@ -1,5 +1,9 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using Values = System.Collections.Generic.IEnumerable<(
+    System.Linq.Expressions.ParameterExpression Name,
+    System.Linq.Expressions.Expression Value
+)>;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
@@ -11,6 +15,13 @@ internal sealed class Rebased(Type from, Type to, Func<Expression, Expression> r
     : ExpressionVisitor
 {
     private readonly Dictionary<ParameterExpression, Expression> _values = [];
+
+    // The values held beside each row by a name, as an element of the rows holds
+    // them: a lambda of a row reads those of its own row.
+    public Func<Expression, Values> Beside { get; init; } = _ => [];
+
+    // The type the rows are held in.
+    public Type Element => to;
 
     // Whether every lambda computes something of a row, not the row itself:
     // the rows an operator would give then have no type to be held in.
@@ -35,8 +46,22 @@ internal sealed class Rebased(Type from, Type to, Func<Expression, Expression> r
     protected override Expression VisitLambda<T>(Expression<T> node)
     {
         ParameterExpression[] parameters = [.. node.Parameters.Select(Declared)];
+        (ParameterExpression Name, Expression Value)[] outer =
+        [
+            .. parameters
+                .Zip(node.Parameters)
+                .Where(pair => pair.Second.Type == from)
+                .SelectMany(pair => Beside(pair.First))
+                .Select(held => (held.Name, Swapped(held.Name, held.Value))),
+        ];
+        Expression body = Visit(node.Body);
 
-        return Expression.Lambda(Moved(node.Type), Visit(node.Body), parameters);
+        foreach ((ParameterExpression name, Expression value) in outer)
+        {
+            _values[name] = value;
+        }
+
+        return Expression.Lambda(Moved(node.Type), body, parameters);
     }
 
     protected override Expression VisitParameter(ParameterExpression node)
@@ -67,6 +92,14 @@ internal sealed class Rebased(Type from, Type to, Func<Expression, Expression> r
                 : method,
             Visit(node.Arguments)
         );
+    }
+
+    // The value a name had before the one it is given.
+    private Expression Swapped(ParameterExpression name, Expression value)
+    {
+        Expression before = _values.GetValueOrDefault(name, name);
+        _values[name] = value;
+        return before;
     }
 
     private ParameterExpression Declared(ParameterExpression parameter)

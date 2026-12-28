@@ -202,10 +202,12 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
 
     // A cell is rounded to 28 decimal places where it is read, before what is
     // computed with it.
-    [Fact]
-    public void DoubleOfMorePlacesThanADecimalIsWrittenAsInMemory()
+    [Theory]
+    [InlineData("value")]
+    [InlineData("single")]
+    public void DoubleOfMorePlacesThanADecimalIsReadAsInMemory(string field)
     {
-        string value = Source("d.doubles", "value", "decimal");
+        string value = Source("d.doubles", field, "decimal");
         string[] values =
         [
             value,
@@ -227,9 +229,15 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
                         "id",
                         "integer"
                     )}}},
-                        {"alias": "v", "expression": {{AsString(expression)}}}
+                        {"alias": "v", "expression": {{AsString(expression)}}},
+                        {"alias": "read", "expression": {{expression}}}
                       ],
-                      "orderBy": [{"column": "id"}]
+                      "where": {{Compare(
+                        "greaterThanOrEqual",
+                        expression,
+                        Literal("decimal", "\"-0.0000000000000000000000000002\"")
+                    )}},
+                      "orderBy": [{"expression": {{expression}}}, {"column": "id"}]
                     }
                     """
                 ),
@@ -403,28 +411,33 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
 
     private static string Written => AsString(Value);
 
-    // A value a query below computes: exact, it is rounded where it is written.
-    // A quotient it computed is not the specification's to the last digit, nor
-    // is a sum that reads a product before it is rounded, and there is nothing
-    // to round them from.
-    public static TheoryData<string, string, bool> Below
+    // A value a query below computes is the specification's, whatever computes
+    // it.
+    public static TheoryData<string, string> Below
     {
         get
         {
-            TheoryData<string, string, bool> data = [];
+            string[] values =
+            [
+                Amount("left"),
+                Product,
+                Arithmetic("add", Amount("left"), Amount("right")),
+                If(Product, Amount("left")),
+                Coalesced(Amount("left"), Product),
+                Rounded(Amount("left")),
+                Ratio,
+                If(Product, Ratio),
+                Rounded(Product),
+                Arithmetic("add", Product, Amount("right")),
+            ];
+            TheoryData<string, string> data = [];
 
             foreach (string place in Queries.Keys)
             {
-                data.Add(place, Amount("left"), true);
-                data.Add(place, Product, true);
-                data.Add(place, Arithmetic("add", Amount("left"), Amount("right")), true);
-                data.Add(place, If(Product, Amount("left")), true);
-                data.Add(place, Coalesced(Amount("left"), Product), true);
-                data.Add(place, Rounded(Amount("left")), true);
-                data.Add(place, Ratio, false);
-                data.Add(place, If(Product, Ratio), false);
-                data.Add(place, Rounded(Product), false);
-                data.Add(place, Arithmetic("add", Product, Amount("right")), false);
+                foreach (string value in values)
+                {
+                    data.Add(place, value);
+                }
             }
 
             return data;
@@ -433,13 +446,9 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
 
     [Theory]
     [MemberData(nameof(Below))]
-    public void ValueOfAQueryBelowIsWrittenWhereItIsExact(
-        string place,
-        string value,
-        bool exact
-    )
+    public void ValueOfAQueryBelowIsWrittenAsInMemory(string place, string value)
     {
-        _ = Ran(Query(Queries[place](value)), Execution(exact));
+        _ = Ran(Query(Queries[place](value)), QueryExecution.Translated);
     }
 
     // The operand itself is chosen, or an integer: whatever the row takes is
@@ -569,10 +578,8 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
         _ = Ran(Valued(AsString(value, name != "sum")), QueryExecution.Translated);
     }
 
-    // The levels of a recursion may add up what is not rounded: nothing says
-    // how a value of one was computed.
     [Fact]
-    public void ValueOfARecursionIsWrittenInMemory()
+    public void ValueOfARecursionIsWrittenAsInMemory()
     {
         _ = Ran(
             Query(
@@ -601,17 +608,16 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
                 }
                 """
             ),
-            QueryExecution.InMemory
+            QueryExecution.Translated
         );
     }
 
-    // Arithmetic so deep that its text would repeat its operands too often, and
-    // a rounding to a number of digits each row has.
+    // Arithmetic of any depth, and a rounding to a number of digits each row has.
     [Fact]
-    public void ValueWithoutAnExactShapeIsWrittenInMemory()
+    public void DeepAndRoundedValuesAreWrittenAsInMemory()
     {
         string deep = Enumerable
-            .Repeat(Literal("decimal", "\"0.1\""), 4)
+            .Repeat(Literal("decimal", "\"0.1\""), 40)
             .Aggregate(Amount("left"), (sum, term) => Arithmetic("add", sum, term));
         string digits = Op(
             "round",
@@ -630,8 +636,8 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
             )
         );
 
-        _ = Ran(Written(deep), QueryExecution.InMemory);
-        _ = Ran(Written(digits), QueryExecution.InMemory);
+        _ = Ran(Written(deep), QueryExecution.Translated);
+        _ = Ran(Written(digits), QueryExecution.Translated);
 
         static PureQLQuery Written(string value)
         {
@@ -647,10 +653,8 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
         }
     }
 
-    // The terms of an aggregate and whether its text is written in PostgreSQL: a
-    // sum and an average compute their terms again, a quotient too, and an
-    // average divides as a quotient does. The average of quotients is too much
-    // text, and the smallest of them is a quotient of a row.
+    // The terms of an aggregate and whether its text is written in PostgreSQL:
+    // but for the median, which it computes in double precision.
     public static TheoryData<string, string, bool> Aggregates =>
         new()
         {
@@ -659,10 +663,10 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
             { "sum", Seventh, true },
             { "average", Amount("left"), true },
             { "average", Product, true },
-            { "average", Seventh, false },
+            { "average", Seventh, true },
             { "min", Amount("left"), true },
             { "min", Product, true },
-            { "min", Seventh, false },
+            { "min", Seventh, true },
             { "max", Product, true },
             { "median", Amount("left"), false },
         };
