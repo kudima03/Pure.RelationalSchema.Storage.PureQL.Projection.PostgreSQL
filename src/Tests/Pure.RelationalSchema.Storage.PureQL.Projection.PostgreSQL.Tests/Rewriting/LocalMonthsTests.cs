@@ -218,6 +218,29 @@ public sealed class LocalMonthsTests
         Assert.False(tree.Contains(Named, StringComparison.Ordinal), clause);
     }
 
+    // The provider walks a row of all the windows for every operator of a subquery over
+    // it, and each window multiplies the walk: beside four averages it takes minutes.
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(4, false)]
+    [InlineData(12, false)]
+    public void MonthsBesideManyWindowsAreCountedInPlace(int windows, bool named)
+    {
+        string tree = Tree(BesideAverages(windows, Months));
+
+        Assert.DoesNotContain(Function, tree, StringComparison.Ordinal);
+        Assert.Equal(named, tree.Contains(Named, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MonthsInAZoneBesideManyWindowsAreLeftToTheInterpreter()
+    {
+        string tree = Tree(BesideAverages(4, Between(StartOfDay(At))));
+
+        Assert.Contains(Function, tree, StringComparison.Ordinal);
+        Assert.DoesNotContain(Named, tree, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void MonthsBetweenKeysInAZoneAreLeftToTheInterpreter()
     {
@@ -487,6 +510,25 @@ public sealed class LocalMonthsTests
               "from": {"entity": "t.readings"},
               "groupBy": [{"alias": "k", "expression": {{Grp}} }],
               "select": [{"alias": "v", "expression": {{value}} }]
+            }
+            """;
+    }
+
+    private static string BesideAverages(int windows, string value)
+    {
+        IEnumerable<string> averages = Enumerable
+            .Range(1, windows)
+            .Select(index =>
+                $$"""{"alias": "a{{index}}", "expression": {"operator": "average", "type": {{Type("decimal")}}, "selector": {{Id}}, "over": {"orderBy": [{"expression": {{Id}} }], "frame": {"preceding": {{index}} } } } }"""
+            );
+
+        return $$"""
+            {
+              "from": {"entity": "t.readings"},
+              "select": [{"alias": "m", "expression": {{value}} }, {{string.Join(
+                ", ",
+                averages
+            )}}]
             }
             """;
     }
