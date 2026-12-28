@@ -271,7 +271,6 @@ public sealed class RangeTranslationTests(PostgreSqlDatabase database)
             ("count", Type("integer"), positive),
             ("any", Type("boolean"), positive),
             ("all", Type("boolean"), positive),
-            ("variancePopulation", Type("decimal", true), Selector("amount")),
         ];
 
         return aggregates.Select(aggregate =>

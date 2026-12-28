@@ -6,25 +6,14 @@ using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Da
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
-// Averages and the statistics of moments over windows, one exact quotient
-// rounded once to 28 digits, translated with the digits the interpreter
+// Averages over windows, one exact quotient rounded once to 28 digits,
+// translated with the digits the interpreter
 // computes in memory: over values of every scale and sign chosen by the id of
 // the row, null in some, so that neither side computes them beforehand.
 // Needs Docker.
-public sealed class WindowQuotientTranslationTests(PostgreSqlDatabase database)
+public sealed class WindowMeanTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
-    private static readonly string[] Statistics =
-    [
-        "variancePopulation",
-        "varianceSample",
-        "covariancePopulation",
-        "covarianceSample",
-        "regressionSlope",
-        "regressionIntercept",
-        "regressionRSquared",
-    ];
-
     private readonly PostgreSqlDatabase _database = database;
 
     // The frames of a window: the partition, all rows, and rows around the
@@ -56,55 +45,6 @@ public sealed class WindowQuotientTranslationTests(PostgreSqlDatabase database)
             _database,
             Selected([.. Windows.Select(over => Aggregate("average", over, values))])
         );
-    }
-
-    [Theory]
-    [MemberData(nameof(Seeds))]
-    public void StatisticHasTheDigitsOfTheSpecification(int seed)
-    {
-        Random random = new(seed);
-        string left = Values(random);
-        string right = Values(random);
-
-        foreach (string over in Windows)
-        {
-            _ = Translation.Translated(
-                _database,
-                Selected([
-                    .. Statistics.Select(name => Statistic(name, over, left, right)),
-                ])
-            );
-        }
-    }
-
-    // One value, no value but null, the same value in every row, and a line
-    // through every pair.
-    [Theory]
-    [InlineData("0", "1")]
-    [InlineData("1", "0")]
-    [InlineData("1", "1")]
-    [InlineData("9999999999999999999999999999", "0.0000000000000000000000000001")]
-    public void StatisticOfRepeatedValuesIsTheSpecifications(string left, string right)
-    {
-        string id = Nullable(Field("id"));
-
-        foreach (string over in Windows)
-        {
-            foreach (string name in Statistics)
-            {
-                _ = Translation.Translated(
-                    _database,
-                    Selected([
-                        Statistic(name, over, Row(left), Row(right)),
-                        Statistic(name, over, id, Row(right)),
-                        Statistic(name, over, Row(left), id),
-                        Statistic(name, over, id, id),
-                        Statistic(name, over, Field("amount"), Field("n")),
-                        Statistic(name, over, Null, id),
-                    ])
-                );
-            }
-        }
     }
 
     // Quotients at the digits that decide the rounding: thirds, sevenths, a
@@ -220,10 +160,8 @@ public sealed class WindowQuotientTranslationTests(PostgreSqlDatabase database)
     }
 
     // PostgreSQL rounds the quotients an average is of at another digit.
-    [Theory]
-    [InlineData("average")]
-    [InlineData("variancePopulation")]
-    public void AggregateOfQuotientsRunsInMemory(string name)
+    [Fact]
+    public void AverageOfQuotientsRunsInMemory()
     {
         string quotient =
             "{\"operator\": \"divide\", \"type\": "
@@ -236,51 +174,96 @@ public sealed class WindowQuotientTranslationTests(PostgreSqlDatabase database)
 
         _ = Translation.Refused(
             _database,
-            Selected([Aggregate(name, Windows[0], Nullable(quotient))])
+            Selected([Aggregate("average", Windows[0], Nullable(quotient))])
         );
     }
 
-    // Square roots, percentiles and the mode have no exact form.
+    // The same quotients read from a column of a subquery: selected as it is,
+    // through a window of its own, or of a group.
     [Theory]
-    [InlineData("standardDeviationPopulation")]
-    [InlineData("standardDeviationSample")]
-    [InlineData("correlation")]
-    [InlineData("median")]
-    [InlineData("mode")]
-    public void StatisticPostgreSqlComputesOtherwiseRunsInMemory(string name)
+    [InlineData("quotient", false)]
+    [InlineData("sum", false)]
+    [InlineData("mean", true)]
+    [InlineData("id", true)]
+    public void AverageOfAColumnOfQuotientsRunsInMemory(string column, bool translated)
     {
-        _ = Translation.Refused(
-            _database,
-            Selected([Statistic(name, Windows[0], Field("amount"), Field("n"))])
+        string quotient =
+            "{\"operator\": \"divide\", \"type\": "
+            + Type("decimal")
+            + ", \"values\": ["
+            + Field("id")
+            + ", "
+            + Literal("integer", "7")
+            + "]}";
+        string all = "{\"partitionBy\": [" + Literal("integer", "1") + "]}";
+        string read =
+            "{\"source\": \"s\", \"field\": \""
+            + column
+            + "\", \"type\": "
+            + Type(column == "id" ? "integer" : "decimal")
+            + "}";
+        string id = /*lang=json,strict*/
+            """{"source": "s", "field": "id", "type": {"name": "integer"}}""";
+        PureQLQuery query = Query(
+            $$"""
+            {
+              "subqueries": [{"name": "s", "query": {
+                "from": {"entity": "t.readings"},
+                "select": [
+                  {"alias": "id", "expression": {{Field("id")}}},
+                  {"alias": "quotient", "expression": {{quotient}}},
+                  {"alias": "sum", "expression": {{NonNull("sum", quotient, all)}}},
+                  {"alias": "mean", "expression": {{NonNull("average", Field("id"), all)}}}
+                ]
+              } }],
+              "from": {"subquery": "s"},
+              "select": [
+                {"alias": "id", "expression": {{id}}},
+                {"alias": "value", "expression": {{NonNull(
+                "average",
+                read,
+                "{\"orderBy\": [{\"expression\": "
+                    + id
+                    + "}], \"frame\": {\"preceding\": 2}}"
+            )}} }
+              ],
+              "orderBy": [{"expression": {{id}}}]
+            }
+            """
         );
+
+        _ = translated
+            ? Translation.Translated(_database, query)
+            : Translation.Refused(_database, query);
     }
 
-    private static string Null =>
-        "{\"type\": " + Type("decimal", true) + ", \"value\": null}";
-
-    private static string Statistic(string name, string over, string left, string right)
+    private static string NonNull(string name, string selector, string over)
     {
-        string operands =
-            name.StartsWith("regression", StringComparison.Ordinal)
-                ? "\"y\": " + left + ", \"x\": " + right
-            : name == "correlation" || name.StartsWith("cov", StringComparison.Ordinal)
-                ? "\"left\": " + left + ", \"right\": " + right
-            : "\"selector\": " + left;
-
         return "{\"operator\": \""
             + name
             + "\", \"type\": "
-            + Type("decimal", true)
-            + ", "
-            + operands
+            + Type("decimal")
+            + ", \"selector\": "
+            + selector
             + ", \"over\": "
             + over
             + "}";
     }
 
+    private static string Null =>
+        "{\"type\": " + Type("decimal", true) + ", \"value\": null}";
+
     private static string Aggregate(string name, string over, string selector)
     {
-        return Statistic(name, over, selector, selector);
+        return "{\"operator\": \""
+            + name
+            + "\", \"type\": "
+            + Type("decimal", true)
+            + ", \"selector\": "
+            + selector
+            + ", \"over\": "
+            + over
+            + "}";
     }
 
     private static string Framed(string frame)

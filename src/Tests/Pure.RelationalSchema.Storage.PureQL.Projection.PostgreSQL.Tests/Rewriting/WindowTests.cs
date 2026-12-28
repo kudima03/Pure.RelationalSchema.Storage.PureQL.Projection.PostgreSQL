@@ -274,23 +274,140 @@ public sealed class WindowTests
         );
     }
 
-    // A statistic a function of the marker reads twice is held once.
-    [Fact]
-    public void VarianceHoldsEachMomentOnce()
-    {
-        string rewritten = Rewritten(
-            Ranked(window => new ValueTuple<Reading, decimal?>(
-                window.Row,
-                PureQLAggregates.VariancePopulation(window.Rows.Select(row => row.Amount))
-            ))
-        );
+    // What the average is of, followed to where the rows below compute it: a
+    // quotient PostgreSQL rounds keeps the window, an exact one does not.
+    public static TheoryData<Expression, bool> Below =>
+        new()
+        {
+            { Mean(rows => rows.Select(row => Of(row, row.Amount / 3m))), true },
+            { Mean(rows => rows.Select(row => Of(row, row.Amount * 3m))), false },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, row.Amount / 3m))
+                        .Where(row => row.Id > 1)
+                        .OrderBy(row => row.Id)
+                        .Skip(1)
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 3m)) / 3m))
+                ),
+                false
+            },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 2m)) / 3m))
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Join(
+                        rows.Select(row => Of(row, row.Amount / 3m)),
+                        left => left.Id,
+                        right => right.Id,
+                        (left, right) => new Reading(left.Id, left.Group, right.Amount)
+                    )
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Join(
+                        rows.Select(row => new ValueTuple<long, decimal?>(
+                            row.Id,
+                            row.Amount / 3m
+                        )),
+                        left => left.Id,
+                        right => right.Item1,
+                        (left, right) => new Reading(right.Item1, left.Group, left.Amount)
+                    )
+                ),
+                false
+            },
+            {
+                Mean(rows =>
+                    rows.GroupBy(row => row.Group)
+                        .Select(group => new Reading(
+                            1L,
+                            group.Key,
+                            group.Average(row => row.Amount)
+                        ))
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.GroupBy(row => row.Group)
+                        .Select(group => new Reading(
+                            1L,
+                            group.Key,
+                            group.Sum(row => row.Amount)
+                        ))
+                ),
+                false
+            },
+            {
+                Mean(rows => rows.Concat(rows.Select(row => Of(row, row.Amount / 3m)))),
+                true
+            },
+        };
 
-        Assert.DoesNotContain("PureQL", rewritten, StringComparison.Ordinal);
+    [Theory]
+    [MemberData(nameof(Below))]
+    public void AverageOfRoundedQuotientsOfTheRowsBelowIsKept(Expression tree, bool kept)
+    {
         Assert.Equal(
-            2,
-            Count(rewritten, "window.Rows.Where(row => (row.Item3 != null)).Sum(")
+            kept,
+            Rewritten(tree).StartsWith("PureQLWindows.Over(", StringComparison.Ordinal)
         );
-        Assert.Equal(1, Count(rewritten, ".LongCount()"));
+    }
+
+    // The average of the amount over all rows of a query over the readings.
+    private static Expression Mean(
+        Expression<Func<IQueryable<Reading>, IQueryable<Reading>>> rows
+    )
+    {
+        Expression<
+            Func<IQueryable<Reading>, IQueryable<ValueTuple<Reading, decimal?>>>
+        > mean = source =>
+            source.Over(
+                row => new ValueTuple(),
+                partition => partition,
+                row => new ValueTuple(),
+                PureQLFrame.Partition,
+                window => new ValueTuple<Reading, decimal?>(
+                    window.Row,
+                    window.Rows.Average(row => row.Amount)
+                )
+            );
+
+        return new Replaced(mean.Parameters[0], new Inlined().Visit(rows.Body)).Visit(
+            mean.Body
+        );
+    }
+
+    // Stands for the reading with another amount in the queries above.
+    private static Reading Of(Reading row, decimal? amount)
+    {
+        return new Reading(row.Id, row.Group, amount);
+    }
+
+    private sealed class Inlined : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            return node.Method.Name == nameof(Of)
+                ? Expression.New(
+                    typeof(Reading).GetConstructors()[0],
+                    Expression.Field(node.Arguments[0], "Item1"),
+                    Expression.Field(node.Arguments[0], "Item2"),
+                    Visit(node.Arguments[1])
+                )
+                : base.VisitMethodCall(node);
+        }
     }
 
     // Read lazily what may fail stays in memory, but not where every row

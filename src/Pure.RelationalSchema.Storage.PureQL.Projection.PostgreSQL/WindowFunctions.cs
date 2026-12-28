@@ -16,8 +16,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // alone, of a boolean that is always true, that of true), PercentRank and
 // CumulativeDistribution exact ratios over the whole partition. Average is
 // the exact quotient of the sum and the count of the values that are not null
-// (Quotients), as AVG of numeric keeps about 20 significant digits; one of a
-// quotient, whose digits PostgreSQL cuts elsewhere, is not exact. first and
+// (Means), as AVG of numeric keeps about 20 significant digits; one of
+// quotients, whose digits PostgreSQL cuts elsewhere, is not (Rounded). first and
 // last, the first of the frame's rows in an order of their own, are
 // FIRST_VALUE and LAST_VALUE: over the frame, for the order of the window or
 // its first keys, or the reverse of them; over the whole partition, for any
@@ -39,6 +39,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // it is rounded, is computed for every row by the specification as well.
 internal sealed class WindowFunctions : ExpressionVisitor
 {
+    // The rows the window is over.
+    private readonly Expression _rows;
+
     private readonly ParameterExpression _origin;
 
     private readonly ParameterExpression _row;
@@ -62,9 +65,11 @@ internal sealed class WindowFunctions : ExpressionVisitor
         ParameterExpression origin,
         ParameterExpression row,
         Window over,
-        bool partition
+        bool partition,
+        Expression rows
     )
     {
+        _rows = rows;
         _origin = origin;
         _row = row;
         _over = over;
@@ -82,10 +87,17 @@ internal sealed class WindowFunctions : ExpressionVisitor
         ParameterExpression row,
         Window over,
         bool partition,
+        Expression rows,
         out IReadOnlyList<Window> sorted
     )
     {
-        WindowFunctions functions = new(selector.Parameters[0], row, over, partition);
+        WindowFunctions functions = new(
+            selector.Parameters[0],
+            row,
+            over,
+            partition,
+            rows
+        );
         Expression body = functions.Visit(selector.Body);
         sorted = functions._sorted;
         return functions._kept ? null : body;
@@ -172,7 +184,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
             return Average(node);
         }
 
-        if ((First(node) ?? Statistic(node)) is Expression value)
+        if (First(node) is Expression value)
         {
             return value;
         }
@@ -218,7 +230,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
         if (
             node.Type != typeof(decimal?)
             || node.Arguments is not [Expression source, LambdaExpression selector]
-            || Quotient.In(selector.Body)
+            || Rounded.In(selector.Body, _rows)
         )
         {
             return Kept(node);
@@ -227,7 +239,7 @@ internal sealed class WindowFunctions : ExpressionVisitor
         Expression rows = Visit(source);
         LambdaExpression value = (LambdaExpression)Visit(selector);
 
-        return Quotients.Of(
+        return Means.Of(
             Sum(rows, value),
             Expression.Call(
                 typeof(Enumerable),
@@ -243,24 +255,6 @@ internal sealed class WindowFunctions : ExpressionVisitor
                 )
             )
         );
-    }
-
-    // A statistic of the values of the frame's rows, or null for any other
-    // call. One of quotients is computed from other digits (Quotient).
-    private Expression? Statistic(MethodCallExpression node)
-    {
-        return
-            node.Method.DeclaringType == typeof(PureQLAggregates)
-            && node.Type == typeof(decimal?)
-            && node.Arguments.Count == 1
-            && Selected(node, out Expression? rows, out LambdaExpression? selector)
-            && !Quotient.In(selector.Body)
-            ? Moments.Statistic(
-                node.Method.Name,
-                Visit(rows),
-                (LambdaExpression)Visit(selector)
-            )
-            : null;
     }
 
     // first and last, rows.OrderBy(...).Select(value).FirstOrDefault(), of
@@ -565,35 +559,6 @@ internal sealed class WindowFunctions : ExpressionVisitor
         {
             _other |= node == origin;
             return node;
-        }
-    }
-
-    // Whether a value holds a quotient of decimals, which PostgreSQL does not
-    // give in the specification's 28 digits. The microseconds of a time, a
-    // whole number of ticks / 10, are exact in both.
-    private sealed class Quotient : ExpressionVisitor
-    {
-        private bool _found;
-
-        public static bool In(Expression value)
-        {
-            Quotient quotient = new();
-            _ = quotient.Visit(value);
-            return quotient._found;
-        }
-
-        protected override Expression VisitBinary(BinaryExpression node)
-        {
-            _found |= node.NodeType == ExpressionType.Divide && !IsMicroseconds(node);
-            return base.VisitBinary(node);
-        }
-
-        private static bool IsMicroseconds(BinaryExpression node)
-        {
-            return node.Right is ConstantExpression { Value: 10m }
-                && node.Left is UnaryExpression ticks
-                && ticks.Operand
-                    is MemberExpression { Member.Name: nameof(DateTime.Ticks) };
         }
     }
 }

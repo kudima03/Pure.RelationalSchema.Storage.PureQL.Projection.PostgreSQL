@@ -24,26 +24,20 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // one), leaves the arithmetic over the whole number exact.
 //
 // The numbers and the unit are read several times, so they are values the
-// rows hold (WindowRows), and before them the dividend and the divisor
-// (Operands) where they are arithmetic themselves.
-internal sealed class Quotients : ExpressionVisitor
+// rows hold (WindowRows).
+internal sealed class Means : ExpressionVisitor
 {
     // 10^28, the first power of ten with more than 28 digits.
     private const decimal Largest = 10_000_000_000_000_000_000_000_000_000m;
 
-    private static readonly MethodInfo OfMethod = typeof(Quotients).GetMethod(
+    private static readonly MethodInfo OfMethod = typeof(Means).GetMethod(
         nameof(Of),
         BindingFlags.NonPublic | BindingFlags.Static
     )!;
 
     private readonly List<Quotient> _found = [];
 
-    // The dividends and the divisors of the quotients found that are not
-    // values the rows hold already, each by a name.
-    public IReadOnlyList<(ParameterExpression Name, Expression Value)> Operands =>
-        [.. _found.SelectMany(quotient => quotient.Operands)];
-
-    // The numbers the quotients found are computed from, each by a name.
+    // The numbers the means found are computed from, each by a name.
     public IReadOnlyList<(ParameterExpression Name, Expression Value)> Values =>
         [.. _found.SelectMany(quotient => quotient.Values)];
 
@@ -60,9 +54,9 @@ internal sealed class Quotients : ExpressionVisitor
 
     public static bool In(Expression node)
     {
-        Quotients quotients = new();
-        _ = quotients.Visit(node);
-        return quotients._found.Count > 0;
+        Means means = new();
+        _ = means.Visit(node);
+        return means._found.Count > 0;
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -90,10 +84,6 @@ internal sealed class Quotients : ExpressionVisitor
 
     private sealed class Quotient(MethodCallExpression place)
     {
-        private readonly Operand _over = new(place.Arguments[0]);
-
-        private readonly Operand _by = new(place.Arguments[1]);
-
         private readonly ParameterExpression _dividend = Name("dividend");
 
         private readonly ParameterExpression _divisor = Name("divisor");
@@ -102,13 +92,10 @@ internal sealed class Quotients : ExpressionVisitor
 
         public MethodCallExpression Place => place;
 
-        public IEnumerable<(ParameterExpression Name, Expression Value)> Operands =>
-            [.. _over.Values, .. _by.Values];
-
         public IEnumerable<(ParameterExpression Name, Expression Value)> Values =>
             [
                 (_dividend, Truncated(Scaled(Magnitude))),
-                (_divisor, Scaled(_by.Read)),
+                (_divisor, Scaled(Divisor)),
                 (_unit, Unit),
             ];
 
@@ -129,14 +116,14 @@ internal sealed class Quotients : ExpressionVisitor
                 );
 
                 return Expression.Condition(
-                    Expression.Equal(_by.Read, Expression.Constant(0m)),
+                    Expression.Equal(Divisor, Expression.Constant(0m)),
                     Expression.Constant(null, place.Type),
                     Expression.Convert(
                         Expression.Divide(
                             Expression.Multiply(
                                 Expression.Condition(
                                     Expression.LessThan(
-                                        _over.Read,
+                                        Dividend,
                                         Expression.Constant(0m)
                                     ),
                                     Expression.Constant(-1m),
@@ -154,10 +141,14 @@ internal sealed class Quotients : ExpressionVisitor
 
         private static ConstantExpression Two { get; } = Expression.Constant(2m);
 
+        private Expression Dividend => place.Arguments[0];
+
+        private Expression Divisor => place.Arguments[1];
+
         private Expression Magnitude =>
             Expression.Call(
                 typeof(Math).GetMethod(nameof(Math.Abs), [typeof(decimal)])!,
-                _over.Read
+                Dividend
             );
 
         // 10^28 for |n| < d, 10^27 for |n| < 10 x d, ..., and 1 past them.
@@ -175,7 +166,7 @@ internal sealed class Quotients : ExpressionVisitor
                         Expression.LessThan(
                             Magnitude,
                             Expression.Multiply(
-                                _by.Read,
+                                Divisor,
                                 Expression.Constant(Largest / power)
                             )
                         ),
@@ -205,26 +196,6 @@ internal sealed class Quotients : ExpressionVisitor
                 typeof(Math).GetMethod(nameof(Math.Truncate), [typeof(decimal)])!,
                 number
             );
-        }
-    }
-
-    // A number of a quotient: read as it is where the rows hold it, and by a
-    // name they are to hold it by otherwise.
-    private sealed class Operand(Expression value)
-    {
-        private readonly ParameterExpression? _name = IsHeld(value)
-            ? null
-            : Expression.Parameter(value.Type, "operand");
-
-        public Expression Read => _name ?? value;
-
-        public IEnumerable<(ParameterExpression Name, Expression Value)> Values =>
-            _name is null ? [] : [(_name, value)];
-
-        private static bool IsHeld(Expression value)
-        {
-            return value is ParameterExpression
-                || (value is UnaryExpression conversion && IsHeld(conversion.Operand));
         }
     }
 }

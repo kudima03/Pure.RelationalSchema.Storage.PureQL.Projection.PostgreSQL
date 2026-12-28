@@ -23,8 +23,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   PostgreSQL reads in the current row and only for a missing row);
 // - count, sum, min, max, any and all over the frame (window aggregates, with
 //   a predicate as FILTER), which the translator renders as over a group;
-// - average, a sum and a count of the frame divided exactly (Quotients), the
-//   variances, covariances and regressions, quotients of its sums (Moments), and
+// - average, a sum and a count of the frame divided exactly (Means), and
 //   first and last (FIRST_VALUE and LAST_VALUE), of an order the rows of the
 //   frame are in or of any order of the whole partition.
 // What takes more than one window, or reads a function of one several times,
@@ -32,8 +31,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // (WindowRows): a quotient, first and last in an order of their own, a frame
 // read from its sides (Frames, Sides).
 // The window is left as it is, and runs in memory, when its function is one
-// PostgreSQL computes otherwise: every other aggregate of PureQLAggregates (a
-// square root, a percentile, the mode), which the translator does not know; when its frame cannot be
+// PostgreSQL computes otherwise: every aggregate of PureQLAggregates (the
+// statistics), which the translator does not know; when its frame cannot be
 // written for PostgreSQL (Frames); and when a part of its value that not
 // every row evaluates (a branch of if, a later operand of coalesce, and or
 // or) aggregates what may fail (WindowFunctions). The translator refuses what it cannot
@@ -127,6 +126,7 @@ internal static class Windows
             row,
             over,
             partition,
+            rows,
             out IReadOnlyList<Window> sorted
         );
         IReadOnlyList<Window> windows = [over, .. sorted];
@@ -143,7 +143,7 @@ internal static class Windows
         }
 
         WindowRows held = WindowRows.Of(rows);
-        bool direct = windows.Count == 1 && !Quotients.In(value);
+        bool direct = windows.Count == 1 && !Means.In(value);
 
         return
             (direct && held.IsRow)
@@ -182,21 +182,12 @@ internal static class Windows
         }
 
         Window none = new(windows[0].Parameter, null, null, null);
-        Quotients quotients = new();
-        value = quotients.Visit(value);
+        Means means = new();
+        value = means.Visit(value);
 
-        foreach (
-            IReadOnlyList<(ParameterExpression, Expression)> values in new[]
-            {
-                quotients.Operands,
-                quotients.Values,
-            }
-        )
+        if (means.Values.Count > 0)
         {
-            if (values.Count > 0)
-            {
-                rows = rows.Holding(none, row, values);
-            }
+            rows = rows.Holding(none, row, means.Values);
         }
 
         return rows.Passed(none, row, value);
