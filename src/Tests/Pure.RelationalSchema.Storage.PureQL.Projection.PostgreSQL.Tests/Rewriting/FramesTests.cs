@@ -434,6 +434,73 @@ public sealed class FramesTests
             : null;
     }
 
+    // "All" towards smaller dates over a key that may be null is unbounded in
+    // a partition of the rows whose key is not null.
+    [Theory]
+    [InlineData(null, Days)]
+    [InlineData(4_000_000, Days)]
+    [InlineData(null, Months)]
+    public void AllTowardsSmallerDatesKeepsTheNullKeysApart(
+        int? preceding,
+        PureQLRangeUnit unit
+    )
+    {
+        Frames.Clause clause = Assert.Single(
+            Frames
+                .Of(
+                    PureQLFrame.Range(false, preceding, unit, 0, Number),
+                    true,
+                    typeof(DateOnly?)
+                )
+                .Clauses()
+        );
+
+        Assert.True(clause.Apart);
+        Assert.Equal(
+            "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
+            clause.Frame!.TextValue
+        );
+    }
+
+    [Fact]
+    public void RangeOfDaysAndMonthsIsItsTwoSidesAndThePeersInBoth()
+    {
+        IReadOnlyList<Frames.Clause> clauses = Frames
+            .Of(PureQLFrame.Range(false, 1, Days, 2, Months), true, typeof(DateOnly?))
+            .Clauses();
+
+        Assert.All(clauses, clause => Assert.False(clause.Apart));
+        Assert.Equal(
+            [
+                "RANGE BETWEEN INTERVAL '86400 seconds' PRECEDING AND CURRENT ROW",
+                "RANGE BETWEEN CURRENT ROW AND INTERVAL '2 months' FOLLOWING",
+                "RANGE BETWEEN CURRENT ROW AND CURRENT ROW",
+            ],
+            clauses.Select(clause => clause.Frame!.TextValue)
+        );
+    }
+
+    // A distance PostgreSQL neither subtracts from every date nor spans the
+    // calendar with has no frame, alone or beside another.
+    [Theory]
+    [InlineData(0, Number)]
+    [InlineData(1, Months)]
+    public void DistancePastTheFirstTimestampHasNoClause(
+        int following,
+        PureQLRangeUnit unit
+    )
+    {
+        Assert.Empty(
+            Frames
+                .Of(
+                    PureQLFrame.Range(false, 2_000_000, Days, following, unit),
+                    true,
+                    typeof(DateOnly?)
+                )
+                .Clauses()
+        );
+    }
+
     private static decimal? Distance(string? text)
     {
         return text is null ? null : decimal.Parse(text, CultureInfo.InvariantCulture);

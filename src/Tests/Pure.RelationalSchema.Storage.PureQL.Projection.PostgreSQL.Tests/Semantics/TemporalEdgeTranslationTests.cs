@@ -510,6 +510,16 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
                 """{"following": "all"}""",
                 true
             },
+            {
+                "startOfWeek day", /*lang=json,strict*/
+                """{"preceding": "all"}""",
+                false
+            },
+            {
+                "startOfWeek day", /*lang=json,strict*/
+                """{"following": "all"}""",
+                true
+            },
         };
 
     [Theory]
@@ -526,21 +536,11 @@ public sealed class TemporalEdgeTranslationTests(PostgreSqlDatabase database)
         }
     }
 
-    // Ranges PostgreSQL cannot hold over a computed key: "all" towards
-    // smaller dates that may be null, and a distance past 4714 BC.
+    // A range PostgreSQL cannot hold over a computed key: a distance past
+    // 4714 BC.
     public static TheoryData<string, string, bool> RangesInMemory =>
         new()
         {
-            {
-                "startOfWeek day", /*lang=json,strict*/
-                """{"preceding": "all"}""",
-                false
-            },
-            {
-                "startOfWeek day", /*lang=json,strict*/
-                """{"following": "all"}""",
-                true
-            },
             {
                 "startOfWeek day", /*lang=json,strict*/
                 """{"preceding": {"days": 3650000}}""",

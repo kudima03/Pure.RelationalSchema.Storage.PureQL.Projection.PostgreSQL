@@ -30,8 +30,17 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //     otherwise stays in memory, as "all" on that side does over a key that
 //     may be null. Towards greater keys a distance past the calendar is the
 //     calendar.
-// A range whose two sides are in days and in months, which one interval cannot
-// hold, stays in memory.
+// Written says the frame clause of the window as it is; Clauses also those of
+// the windows the frame is read from where it has none:
+//   - "all", or a distance past the calendar, towards smaller keys over a key
+//     that may be null is UNBOUNDED in a partition of the rows whose key is not
+//     null apart from those whose key is (Apart): the first never reach a null
+//     key, and the window of the others is all of them, each other's peers.
+//   - A range whose two sides are in days and in months, which one interval
+//     cannot hold, is the range before the row, the one after it, and the
+//     peers of the row, which are in both.
+// A distance that is neither one PostgreSQL subtracts from every date nor past
+// the calendar stays in memory.
 internal sealed class Frames
 {
     private readonly PureQLFrame _frame;
@@ -58,6 +67,60 @@ internal sealed class Frames
     public static Frames Of(PureQLFrame frame, bool ordered, Type? key)
     {
         return new Frames(frame, ordered, key);
+    }
+
+    // The clause of the frame, those of its two sides and of the peers in
+    // both, or none.
+    public IReadOnlyList<Clause> Clauses()
+    {
+        if (Written(out PostgreSqlFrame? frame))
+        {
+            return [new Clause(frame, false)];
+        }
+
+        if (
+            new Frames(_frame, _ordered, KeyValueType).Written(
+                out PostgreSqlFrame? unbounded
+            )
+        )
+        {
+            return [new Clause(unbounded, true)];
+        }
+
+        if (Unit() is not null)
+        {
+            return [];
+        }
+
+        Clause[] sides =
+        [
+            .. Side(_frame.Preceding, _frame.PrecedingUnit, 0, PureQLRangeUnit.Number),
+            .. Side(0, PureQLRangeUnit.Number, _frame.Following, _frame.FollowingUnit),
+            .. Side(0, PureQLRangeUnit.Number, 0, PureQLRangeUnit.Number),
+        ];
+
+        return sides.Length == 3 ? sides : [];
+    }
+
+    // A range of the same key with sides of its own.
+    private IReadOnlyList<Clause> Side(
+        decimal? preceding,
+        PureQLRangeUnit precedingUnit,
+        decimal? following,
+        PureQLRangeUnit followingUnit
+    )
+    {
+        return new Frames(
+            PureQLFrame.Range(
+                _frame.Descending,
+                preceding,
+                precedingUnit,
+                following,
+                followingUnit
+            ),
+            _ordered,
+            _key
+        ).Clauses();
     }
 
     // The frame clause, or false when PostgreSQL has none for the frame.
@@ -202,6 +265,10 @@ internal sealed class Frames
             )
             : null;
     }
+
+    // A frame clause, and whether the rows whose key is null are a partition
+    // of their own.
+    internal sealed record Clause(PostgreSqlFrame? Frame, bool Apart);
 
     // Safe: the longest distance PostgreSQL subtracts from 0001-01-01 within
     // its range of timestamps; Calendar: a distance past any two values of the

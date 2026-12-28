@@ -270,15 +270,50 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
     }
 
     [Theory]
-    [InlineData("percentRank")]
-    [InlineData("cumulativeDistribution")]
-    public void RatioOverAConstantOrderRunsInMemory(string function)
+    [InlineData("percentRank", " | 0")]
+    [InlineData("cumulativeDistribution", " | 1")]
+    public void RatioOverAConstantOrderIsTheSameEverywhere(string function, string value)
     {
-        _ = Translation.Refused(
+        Assert.All(
+            Translation
+                .Translated(
+                    _database,
+                    Valued(
+                        Function(
+                            function,
+                            "decimal",
+                            Window(true, Asc(Literal("integer", "1")))
+                        )
+                    )
+                )
+                .Skip(1),
+            row => Assert.EndsWith(value, row, StringComparison.Ordinal)
+        );
+    }
+
+    // Whether there is a row at an offset: previous and next of true.
+    [Theory]
+    [InlineData("previous")]
+    [InlineData("next")]
+    public void NeighbourOfTrueIsWhetherThereIsOne(string function)
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
             _database,
             Valued(
-                Function(function, "decimal", Window(true, Asc(Literal("integer", "1"))))
+                Neighbour(
+                    function,
+                    Type("boolean"),
+                    Literal("boolean", "true"),
+                    Literal("integer", "2"),
+                    Literal("boolean", "false"),
+                    Window(true, Asc("id"))
+                )
             )
+        );
+
+        Assert.Equal(
+            7,
+            rows.Count(row => row.EndsWith("alse", StringComparison.Ordinal))
         );
     }
 
@@ -698,8 +733,8 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         }
     }
 
-    // "All" towards smaller dates over a key that may be null: PostgreSQL's
-    // UNBOUNDED would reach the null keys.
+    // "All" towards smaller dates over a key that may be null: UNBOUNDED,
+    // the rows whose key is null in a partition of their own.
     [Theory]
     [InlineData(
         "day", /*lang=json,strict*/
@@ -710,15 +745,17 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         /*lang=json,strict*/
         """{"following": "all", "preceding": {"seconds": 1}}"""
     )]
-    public void RangeOfAllTowardsSmallerDatesDescendingRunsInMemory(
+    public void RangeOfAllTowardsSmallerDatesDescendingIsTranslated(
         string key,
         string range
     )
     {
-        _ = Translation.Refused(
-            _database,
-            Valued(Count(Framed(Window(true, Desc(key)), "range", range)))
-        );
+        string over = Framed(Window(true, Desc(key)), "range", range);
+
+        foreach (string aggregate in Aggregates(over))
+        {
+            _ = Translation.Translated(_database, Valued(aggregate));
+        }
     }
 
     // A key within a distance of the current row's, compared exactly as the
@@ -1154,15 +1191,15 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         _ = Translation.Translated(_database, query);
     }
 
-    // Each window of a select is a level of nesting of the rows: past the
-    // first 63 characters of their column names the window stays in memory,
-    // and never fails in PostgreSQL.
+    // Each window of a select is a level of nesting of the rows, whose column
+    // names PostgreSQL cuts to 63 characters: past ten windows the rows are
+    // held in shorter tuples.
     [Fact]
     public void ManyWindowsInOneSelectGiveTheSameResult()
     {
         List<QueryExecution> executions = [];
 
-        for (int windows = 1; windows <= 13; windows++)
+        for (int windows = 1; windows <= 24; windows += windows < 13 ? 1 : 11)
         {
             string columns = string.Join(
                 ",\n",
@@ -1213,8 +1250,81 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
             executions.Add(Same(query).Projection.Execution);
         }
 
-        Assert.Equal(QueryExecution.Translated, executions[0]);
-        Assert.Equal(QueryExecution.Translated, executions[5]);
+        Assert.All(
+            executions,
+            execution => Assert.Equal(QueryExecution.Translated, execution)
+        );
+    }
+
+    // What reads the rows of many windows, and of an average, whose rows are
+    // held in tuples of their own: a filter, distinctBy and a page over a
+    // subquery of them, and a window over its columns.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(12)]
+    public void RowsOfManyWindowsAreReadByAFilterADistinctAndAPage(int windows)
+    {
+        string columns = string.Join(
+            ", ",
+            Enumerable
+                .Range(0, windows)
+                .Select(index =>
+                    "{\"alias\": \"w"
+                    + index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + "\", \"expression\": "
+                    + Function(
+                        "rowNumber",
+                        "integer",
+                        Window(index % 2 == 0, Desc("n"), Asc("id"))
+                    )
+                    + "}"
+                )
+        );
+        string mean =
+            "{\"operator\": \"average\", \"type\": "
+            + Type("decimal", true)
+            + ", \"selector\": "
+            + Field("n")
+            + ", \"over\": "
+            + "{\"partitionBy\": ["
+            + Field("grp")
+            + "]}"
+            + "}";
+        string last =
+            "{\"source\": \"s\", \"field\": \"w"
+            + (windows - 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + "\", \"type\": {\"name\": \"integer\"}}";
+        string average = /*lang=json,strict*/
+            """{"source": "s", "field": "mean", "type": {"name": "decimal", "nullable": true}}""";
+        PureQLQuery query = Query(
+            $$"""
+            {
+              "subqueries": [{"name": "s", "query": {
+                "from": {"entity": "t.readings"},
+                "select": [{{columns}}, {"alias": "mean", "expression": {{mean}} }]
+              } }],
+              "from": {"subquery": "s"},
+              "where": {{Compare("lessThan", last, Literal("integer", "4"))}},
+              "select": [
+                {"alias": "w", "expression": {{last}}},
+                {"alias": "mean", "expression": {{average}}},
+                {"alias": "over", "expression": {{Function(
+                "denseRank",
+                "integer",
+                "{\"orderBy\": [{\"expression\": " + average + "}]}"
+            )}} }
+              ],
+              "distinctBy": ["w"],
+              "orderBy": [{"expression": {{last}}}, {"expression": {{average}}}],
+              "pagination": {"skip": 1, "take": 2}
+            }
+            """
+        );
+
+        (PureQLProjection projection, IReadOnlyList<string> rows) = Same(query);
+
+        Assert.Equal(QueryExecution.Translated, projection.Execution);
+        Assert.Equal(3, rows.Count);
     }
 
     private (PureQLProjection Projection, IReadOnlyList<string> Rows) Same(

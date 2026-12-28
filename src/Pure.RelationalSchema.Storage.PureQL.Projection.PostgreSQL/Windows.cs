@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using System.Reflection;
 using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
@@ -23,26 +22,33 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - previous and next (LAG and LEAD with the offset and the default, which
 //   PostgreSQL reads in the current row and only for a missing row);
 // - count, sum, min, max, any and all over the frame (window aggregates, with
-//   a predicate as FILTER), which the translator renders as over a group.
+//   a predicate as FILTER), which the translator renders as over a group;
+// - average, a sum and a count of the frame divided exactly (Means), and
+//   first and last (FIRST_VALUE and LAST_VALUE), of an order the rows of the
+//   frame are in or of any order of the whole partition.
+// What takes more than one window, or reads a function of one several times,
+// is computed over the rows with those functions held beside each
+// (WindowRows): a quotient, first and last in an order of their own, a frame
+// read from its sides (Frames, Sides).
 // The window is left as it is, and runs in memory, when its function is one
-// PostgreSQL computes otherwise: average (AVG of numeric keeps about 20
-// significant digits, not the specification's rounding to 28), and an
-// aggregate of PureQLAggregates (statistics, temporal means) but those that
-// Statistics writes as a quotient of sums over the frame afterwards; when its frame cannot be written for PostgreSQL
-// (Frames); when the columns of the rows it passes on would share their
-// first 63 characters (ColumnNames); and when a part of its value that not
+// PostgreSQL computes otherwise: an aggregate of PureQLAggregates, which the
+// translator does not know, but for the statistics that Statistics writes as
+// a quotient of sums over the frame afterwards; when its frame cannot be
+// written for PostgreSQL (Frames); and when a part of its value that not
 // every row evaluates (a branch of if, a later operand of coalesce, and or
-// or) aggregates what may fail (WindowFunctions). The translator refuses what it cannot
-// translate (first, last and concatAll, which sort the frame, the min and max
-// of strings and uuids), which then runs in memory too.
+// or) aggregates what may fail (WindowFunctions). The translator refuses
+// what it cannot translate (concatAll, countDistinct, and first and last in
+// an order the frame is not in, the min and max of strings and uuids), which
+// then runs in memory too.
 internal static class Windows
 {
-    private static readonly MethodInfo Over = typeof(PostgreSqlWindows).GetMethod(
-        nameof(PostgreSqlWindows.Over)
-    )!;
-
     public static Expression? Rewritten(MethodCallExpression call)
     {
+        if (WindowRows.Filtered(call) is Expression filtered)
+        {
+            return filtered;
+        }
+
         if (
             call.Method.DeclaringType != typeof(PureQLWindows)
             || call.Method.Name != nameof(PureQLWindows.Over)
@@ -58,51 +64,139 @@ internal static class Windows
             Lambda(call.Arguments[1]) is not LambdaExpression partitionBy
             || Lambda(call.Arguments[2]) is not LambdaExpression orderBy
             || Lambda(call.Arguments[5]) is not LambdaExpression selector
-            || !Keyed(orderBy, out Type? key)
+            || !Keyed(orderBy, out LambdaExpression? key)
         )
         {
             return null;
         }
 
         Type element = call.Method.GetGenericArguments()[0];
-        Type result = call.Method.GetGenericArguments()[3];
         bool ordered = orderBy.Body != orderBy.Parameters[0];
         Type sorted = typeof(IOrderedEnumerable<>).MakeGenericType(element);
-        ParameterExpression row = Expression.Parameter(element, "row");
-        ParameterExpression window = Expression.Parameter(
-            typeof(PostgreSqlWindow<>).MakeGenericType(element),
-            "window"
-        );
 
         // A frame that reads a row is no value: the window stays as it is.
-        if (!Closed.TryValue(call.Arguments[4], out PureQLFrame? pureQLFrame))
+        if (
+            !Closed.TryValue(call.Arguments[4], out PureQLFrame? frame)
+            || (ordered && !sorted.IsAssignableFrom(orderBy.Body.Type))
+        )
         {
             return null;
         }
 
-        bool partition = ordered && !pureQLFrame.IsRows && !pureQLFrame.IsRange;
+        Window[] sides =
+        [
+            .. Frames
+                .Of(frame, ordered, key?.ReturnType)
+                .Clauses()
+                .Select(clause => new Window(
+                    Expression.Parameter(
+                        typeof(PostgreSqlWindow<>).MakeGenericType(element),
+                        "window"
+                    ),
+                    Partition(partitionBy, clause.Apart ? key : null, element),
+                    ordered ? Order(orderBy, element) : null,
+                    clause.Frame
+                )),
+        ];
 
-        return
-            !ColumnNames.AreDistinct(result)
-            || (ordered && !sorted.IsAssignableFrom(orderBy.Body.Type))
-            || !Frames.Of(pureQLFrame, ordered, key).Written(out PostgreSqlFrame? frame)
-            || WindowFunctions.Rewritten(selector, row, window, partition)
-                is not Expression body
+        return sides.Length == 0
             ? null
-            : (Expression)
-                Expression.Call(
-                    Over.MakeGenericMethod(element, result),
-                    call.Arguments[0],
-                    Partition(partitionBy, element),
-                    Order(orderBy, element, ordered),
-                    Expression.Constant(frame, typeof(PostgreSqlFrame)),
-                    Expression.Quote(Expression.Lambda(body, row, window))
-                );
+            : Passed(call.Arguments[0], selector, sides, !frame.IsRows && !frame.IsRange);
     }
 
-    // The type of the first sort key, the one key of a range; false when a
-    // sort key is no lambda of the tree (a captured delegate).
-    private static bool Keyed(LambdaExpression orderBy, out Type? key)
+    // The rows a window passes on, with the functions of the selector over
+    // the one window of its frame, or over those of its sides; null when it
+    // reads what PostgreSQL computes otherwise.
+    private static Expression? Passed(
+        Expression rows,
+        LambdaExpression selector,
+        IReadOnlyList<Window> sides,
+        bool partition
+    )
+    {
+        ParameterExpression row = Expression.Parameter(
+            rows.Type.GetGenericArguments()[0],
+            "row"
+        );
+        Window over = sides[0] with
+        {
+            Parameter = Expression.Parameter(sides[0].Parameter.Type, "window"),
+        };
+        Expression? value = WindowFunctions.Rewritten(
+            selector,
+            row,
+            over,
+            partition,
+            rows,
+            out IReadOnlyList<Window> sorted
+        );
+        IReadOnlyList<Window> windows = [over, .. sorted];
+
+        if (value is not null && sides.Count > 1)
+        {
+            value = Sides.Read(value, over.Parameter, sides);
+            windows = sides;
+        }
+
+        if (value is null)
+        {
+            return null;
+        }
+
+        WindowRows held = WindowRows.Of(rows);
+        bool direct = windows.Count == 1 && !Means.In(value);
+
+        return
+            (direct && held.IsRow)
+            || Rebased.Can(
+                [
+                    value,
+                    .. windows.SelectMany(window =>
+                        new[] { window.Partition, window.Order }
+                    ),
+                ],
+                row.Type
+            )
+            ? (direct ? held.Passed(over, row, value) : Read(held, windows, row, value))
+            : null;
+    }
+
+    // A value read from functions of several windows, or from one several
+    // times: each window holds its functions beside the rows, and the last
+    // rows are the value of what they hold.
+    private static Expression Read(
+        WindowRows rows,
+        IReadOnlyList<Window> windows,
+        ParameterExpression row,
+        Expression value
+    )
+    {
+        foreach (Window window in windows)
+        {
+            Held functions = new(window.Parameter);
+            value = functions.Visit(value);
+
+            if (functions.Values.Count > 0)
+            {
+                rows = rows.Holding(window, row, functions.Values);
+            }
+        }
+
+        Window none = new(windows[0].Parameter, null, null, null);
+        Means means = new();
+        value = means.Visit(value);
+
+        if (means.Values.Count > 0)
+        {
+            rows = rows.Holding(none, row, means.Values);
+        }
+
+        return rows.Passed(none, row, value);
+    }
+
+    // The first sort key, the one key of a range; false when a sort key is no
+    // lambda of the tree (a captured delegate).
+    private static bool Keyed(LambdaExpression orderBy, out LambdaExpression? key)
     {
         key = null;
         Expression body = orderBy.Body;
@@ -114,7 +208,7 @@ internal static class Windows
                 return false;
             }
 
-            key = selector.ReturnType;
+            key = selector;
             body = sort.Arguments[0];
         }
 
@@ -133,36 +227,47 @@ internal static class Windows
     }
 
     // The partition keys, a tuple of the row's values, as an object; none (the
-    // empty tuple) is one partition of every row.
-    private static Expression Partition(LambdaExpression partitionBy, Type element)
+    // empty tuple) is one partition of every row. With a key, the rows whose
+    // key is null are apart from the others.
+    private static LambdaExpression? Partition(
+        LambdaExpression partitionBy,
+        LambdaExpression? key,
+        Type element
+    )
     {
-        Type type = typeof(Expression<>).MakeGenericType(
-            typeof(Func<,>).MakeGenericType(element, typeof(object))
-        );
+        ParameterExpression row = partitionBy.Parameters[0];
+        Expression keys = partitionBy.Body;
 
-        return partitionBy.Body.Type == typeof(ValueTuple)
-            ? Expression.Constant(null, type)
-            : Expression.Quote(
-                Expression.Lambda(
-                    typeof(Func<,>).MakeGenericType(element, typeof(object)),
-                    Expression.Convert(partitionBy.Body, typeof(object)),
-                    partitionBy.Parameters
-                )
+        if (key is not null)
+        {
+            Rebased moved = new(element, element, value => value);
+            moved.Set(key.Parameters[0], row);
+            Expression value = moved.Visit(key.Body);
+            keys = Tuples.Of([
+                .. Tuples.Values(keys),
+                Expression.Equal(value, Expression.Constant(null, value.Type)),
+            ]);
+        }
+
+        return keys.Type == typeof(ValueTuple)
+            ? null
+            : Expression.Lambda(
+                typeof(Func<,>).MakeGenericType(element, typeof(object)),
+                Expression.Convert(keys, typeof(object)),
+                row
             );
     }
 
-    // The sorted rows of the partition, OrderBy of them followed by ThenBy, or
-    // none for a window without an order.
-    private static Expression Order(LambdaExpression orderBy, Type element, bool ordered)
+    // The sorted rows of the partition, OrderBy of them followed by ThenBy.
+    private static LambdaExpression Order(LambdaExpression orderBy, Type element)
     {
         Type rows = typeof(IEnumerable<>).MakeGenericType(element);
         Type sorted = typeof(IOrderedEnumerable<>).MakeGenericType(element);
-        Type function = typeof(Func<,>).MakeGenericType(rows, sorted);
 
-        return ordered
-            ? Expression.Quote(
-                Expression.Lambda(function, orderBy.Body, orderBy.Parameters)
-            )
-            : Expression.Constant(null, typeof(Expression<>).MakeGenericType(function));
+        return Expression.Lambda(
+            typeof(Func<,>).MakeGenericType(rows, sorted),
+            orderBy.Body,
+            orderBy.Parameters
+        );
     }
 }

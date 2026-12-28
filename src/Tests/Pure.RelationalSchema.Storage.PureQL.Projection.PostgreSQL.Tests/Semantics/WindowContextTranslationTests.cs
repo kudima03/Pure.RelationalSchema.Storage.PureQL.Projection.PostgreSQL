@@ -274,7 +274,6 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
     // otherwise, run in memory.
     [Theory]
     [InlineData("countDistinct", "integer", false)]
-    [InlineData("average", "decimal", true)]
     [InlineData("median", "decimal", true)]
     public void AggregateWithoutAWindowFormRunsInMemory(
         string aggregate,
@@ -309,7 +308,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
               "select": [
                 {"alias": "id", "expression": {{Field("id")}}},
                 {"alias": "rank", "expression": {{Function("rank", ByGroup)}}},
-                {"alias": "mean", "expression": {"operator": "average", "type": {{Type(
+                {"alias": "median", "expression": {"operator": "median", "type": {{Type(
                 "decimal",
                 true
             )}}, "selector": {{Field("amount")}}, "over": {"partitionBy": [{{Field(

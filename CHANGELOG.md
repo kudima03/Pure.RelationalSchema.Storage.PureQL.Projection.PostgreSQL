@@ -14,12 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `week`, `weekYear`, `dateDiffMonths` and `datetimeDiffMonths` without a zone, and `timeFromParts`, run in PostgreSQL: every date and time function without a time zone now does.
 - `truncate`, `round` of an integer and `round` of a decimal half to even with `digits` computed by a row, and `truncate` and `round` of an integer with `digits` below the largest power of ten a value has (`-29` for a decimal, `-19` for `truncate` of an integer), run in PostgreSQL.
 - `variancePopulation`, `varianceSample`, `covariancePopulation`, `covarianceSample`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them rounded once to the specification's 28 digits. A query that computes one of values made with `divide` or `average` still runs in memory, as do `standardDeviation...`, `correlation`, `median`, the percentiles and `mode`.
-- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 120 are still refused and run in memory, where 148 were.
+- `average` over a window runs in PostgreSQL, also of dates, datetimes and times: the sum and the count of the window, divided exactly and rounded once to 28 digits.
+- `first` and `last` over a window run in PostgreSQL: in any order over the whole partition, and over a frame in the order of the window, its first keys or the reverse of them.
+- `"all"` in a range towards smaller keys over a date or a datetime that may be null, and a range in days on one side and in months on the other, run in PostgreSQL.
+- `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 108 are still refused and run in memory, where 148 were.
 
 ### Fixed
 
 - `round` of a decimal to `digits` from -28 to -23 that a row computes or a parameter gives scales by the exact power of ten, where it was scaled by that of a double: `round(2469135780246913578024691.34, -24)` was 1999999999999999966445568 for 2000000000000000000000000.
 - `round` of a decimal to `digits` a row computes is read where the value has many digits before the point: `round(12345678901234.56789012345678, 10)` failed with an `OverflowException`.
+- A query of more than about ten window functions runs in PostgreSQL, also under a filter over them: the columns of its rows were named by paths that share the 63 characters PostgreSQL keeps of a name, and the query ran in memory.
+- A window function that may fail, read under a check of its own value for null, runs in PostgreSQL: every row evaluates it in the check.
 
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 

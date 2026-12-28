@@ -130,28 +130,6 @@ public sealed class RangeTranslationTests(PostgreSqlDatabase database)
                 """{"preceding": "all", "following": {"seconds": 1}}""",
                 true
             },
-        };
-
-    [Theory]
-    [MemberData(nameof(Translated))]
-    public void RangeHoldsTheRowsWithinTheDistances(
-        string key,
-        string range,
-        bool descending
-    )
-    {
-        foreach (string aggregate in Aggregates(Over(key, range, descending)))
-        {
-            _ = Translation.Translated(_database, Valued(aggregate));
-        }
-    }
-
-    // "All" towards smaller keys over a date or a datetime that may be null,
-    // a distance PostgreSQL cannot subtract from every date, and a range in
-    // days and in months: PostgreSQL has no frame for them.
-    public static TheoryData<string, string, bool> InMemory =>
-        new()
-        {
             {
                 "day", /*lang=json,strict*/
                 """{"preceding": "all"}""",
@@ -167,6 +145,49 @@ public sealed class RangeTranslationTests(PostgreSqlDatabase database)
                 """{"preceding": {"days": 1}, "following": {"months": 1}}""",
                 false
             },
+            {
+                "day", /*lang=json,strict*/
+                """{"preceding": {"months": 1}, "following": {"days": 40}}""",
+                true
+            },
+            {
+                "day", /*lang=json,strict*/
+                """{"preceding": {"days": 5000000}, "following": {"months": 1}}""",
+                false
+            },
+            {
+                "day", /*lang=json,strict*/
+                """{"preceding": {"months": 1}, "following": {"days": 5000000}}""",
+                true
+            },
+            {
+                "at", /*lang=json,strict*/
+                """{"preceding": {"seconds": 86400}, "following": {"months": 2}}""",
+                false
+            },
+        };
+
+    [Theory]
+    [MemberData(nameof(Translated))]
+    public void RangeHoldsTheRowsWithinTheDistances(
+        string key,
+        string range,
+        bool descending
+    )
+    {
+        string over = Over(key, range, descending);
+
+        foreach (string aggregate in Aggregates(over).Concat(Every(over)))
+        {
+            _ = Translation.Translated(_database, Valued(aggregate));
+        }
+    }
+
+    // A distance PostgreSQL cannot subtract from every date and that does not
+    // span the calendar.
+    public static TheoryData<string, string, bool> InMemory =>
+        new()
+        {
             {
                 "day", /*lang=json,strict*/
                 """{"preceding": {"days": 2000000}}""",
@@ -221,6 +242,53 @@ public sealed class RangeTranslationTests(PostgreSqlDatabase database)
             + ", \"over\": "
             + over
             + "}";
+    }
+
+    // The aggregates of a range read from its two sides, and those of the
+    // others, over values that are null in some rows.
+    private static IEnumerable<string> Every(string over)
+    {
+        string positive =
+            "\"predicate\": {\"operator\": \"greaterThan\", \"type\": "
+            + Type("boolean")
+            + ", \"left\": "
+            + Field("n")
+            + ", \"right\": "
+            + Literal("integer", "0")
+            + "}";
+        (string Name, string Type, string Operand)[] aggregates =
+        [
+            ("average", Type("decimal", true), Selector("amount")),
+            ("average", Type("decimal", true), Selector("n") + ", " + positive),
+            ("average", Type("date", true), Selector("day")),
+            ("sum", Type("integer"), Selector("n")),
+            ("min", Type("decimal", true), Selector("amount")),
+            ("max", Type("decimal", true), Selector("amount")),
+            ("min", Type("date", true), Selector("day")),
+            ("max", Type("datetime", true), Selector("at")),
+            ("min", Type("time", true), Selector("clock")),
+            ("max", Type("integer", true), Selector("n")),
+            ("count", Type("integer"), positive),
+            ("any", Type("boolean"), positive),
+            ("all", Type("boolean"), positive),
+        ];
+
+        return aggregates.Select(aggregate =>
+            "{\"operator\": \""
+            + aggregate.Name
+            + "\", \"type\": "
+            + aggregate.Type
+            + ", "
+            + aggregate.Operand
+            + ", \"over\": "
+            + over
+            + "}"
+        );
+    }
+
+    private static string Selector(string field)
+    {
+        return "\"selector\": " + Field(field);
     }
 
     private static string Over(string key, string range, bool descending)

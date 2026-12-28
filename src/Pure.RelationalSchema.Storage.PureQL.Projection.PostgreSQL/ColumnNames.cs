@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
 // The names the translator gives the columns of a derived table of rows of a
@@ -8,7 +6,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // are one name, and a statement reading the table fails as ambiguous, where it
 // should have been refused. A window adds a level of nesting to the rows it
 // passes on (the row and its value), so a query of many windows reaches that
-// length; such a window stays in memory.
+// length; the rows of such a window are held in shorter tuples (WindowRows).
 internal static class ColumnNames
 {
     private const int Length = 63;
@@ -25,7 +23,7 @@ internal static class ColumnNames
 
     private static void Paths(Type type, string? path, List<string> paths)
     {
-        if (!typeof(ITuple).IsAssignableFrom(type) || !type.IsValueType)
+        if (!Tuples.Is(type))
         {
             paths.Add(path ?? "Value");
             return;

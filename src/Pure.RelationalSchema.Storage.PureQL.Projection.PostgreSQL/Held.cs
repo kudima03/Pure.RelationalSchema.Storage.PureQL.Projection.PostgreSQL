@@ -1,0 +1,55 @@
+using System.Linq.Expressions;
+using Linq.Expressions.Translation.PostgreSql;
+
+namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
+
+// The functions of a window in an expression, each once, by the name of the
+// value the rows then hold for it (WindowRows): what reads them, computed
+// over the rows that hold them, reads the names.
+internal sealed class Held(ParameterExpression window) : ExpressionVisitor
+{
+    private readonly List<(ParameterExpression Name, Expression Value)> _values = [];
+
+    public IReadOnlyList<(ParameterExpression Name, Expression Value)> Values => _values;
+
+    // Whether an expression is a function of a window: an aggregate of the
+    // rows of its frame, or a function of the marker.
+    public static bool Is(Expression node, ParameterExpression window)
+    {
+        return node is MethodCallExpression call && Root(call) == window;
+    }
+
+    protected override Expression VisitMethodCall(MethodCallExpression node)
+    {
+        if (!Is(node, window))
+        {
+            return base.VisitMethodCall(node);
+        }
+
+        ParameterExpression? name = _values
+            .Find(value => Same.Is(value.Value, node))
+            .Name;
+
+        if (name is null)
+        {
+            name = Expression.Parameter(node.Type, "value");
+            _values.Add((name, node));
+        }
+
+        return name;
+    }
+
+    private static Expression? Root(Expression node)
+    {
+        return node switch
+        {
+            MethodCallExpression call
+                when call.Method.DeclaringType == typeof(Enumerable)
+                    || call.Method.DeclaringType == typeof(PostgreSqlWindows) => Root(
+                call.Arguments[0]
+            ),
+            MemberExpression { Expression: ParameterExpression window } => window,
+            _ => node,
+        };
+    }
+}

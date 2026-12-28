@@ -117,6 +117,13 @@ public sealed class WindowTests
                 )),
                 "(row, window) => (row, window.Rows.Where(row => (row.Item1 > 1L)).Max(row => row.Item3))"
             },
+            {
+                Ranked(window => new ValueTuple<Reading, bool>(
+                    window.Row,
+                    window.Has(-1L)
+                )),
+                "(row, window) => (row, PostgreSqlWindows.Lag(window, other => true, 1, false))"
+            },
         };
 
     [Theory]
@@ -170,11 +177,11 @@ public sealed class WindowTests
         [
             Ranked(window => new ValueTuple<Reading, decimal?>(
                 window.Row,
-                window.Rows.Average(row => row.Amount)
+                window.Rows.Average(row => row.Amount / 3m)
             )),
-            Ranked(window => new ValueTuple<Reading, decimal?>(
+            Ranked(window => new ValueTuple<Reading, double>(
                 window.Row,
-                window.Rows.Average(row => row.Amount)
+                window.Rows.Average(row => row.Id)
             )),
             Ranked(window => new ValueTuple<Reading, long>(window.Row, window.Ntile(0L))),
             Ranked(window => new ValueTuple<Reading, decimal?>(
@@ -197,7 +204,7 @@ public sealed class WindowTests
                 window.Row,
                 window.At(1L).Amount
             )),
-            Ranked(window => new ValueTuple<Reading, bool>(window.Row, window.Has(1L))),
+            Ranked(window => new ValueTuple<Reading, bool>(window.Row, window.Has(0L))),
             Ranked(window => new ValueTuple<PureQLWindow<Reading>, int>(window, 1)),
             Framed(
                 PureQLFrame.Rows(1, 0),
@@ -210,6 +217,8 @@ public sealed class WindowTests
                     window.CumulativeDistribution
                 )
             ),
+            // Keys of a number have no days and months, and the rank of a row
+            // is not of its frame's two sides.
             Framed(
                 PureQLFrame.Range(
                     false,
@@ -218,10 +227,7 @@ public sealed class WindowTests
                     1,
                     PureQLRangeUnit.Months
                 ),
-                window => new ValueTuple<Reading, long>(
-                    window.Row,
-                    window.Rows.LongCount()
-                )
+                window => new ValueTuple<Reading, long>(window.Row, window.Rank)
             ),
         ];
 
@@ -232,8 +238,261 @@ public sealed class WindowTests
         Assert.Equal(TreeText.Of(tree), Rewritten(tree));
     }
 
+    // The sum and the count of the values are held beside each row, then the
+    // numbers of the division, and the last rows are the row and the quotient.
     [Fact]
-    public void WindowOverRowsWhoseColumnNamesCollideIsKept()
+    public void AverageIsTheSumDividedByTheCountOfTheValues()
+    {
+        string rewritten = Rewritten(
+            Ranked(window => new ValueTuple<Reading, decimal?>(
+                window.Row,
+                window.Rows.Average(row => row.Amount)
+            ))
+        );
+
+        Assert.StartsWith(
+            "PostgreSqlWindows.Over(PostgreSqlWindows.Over(PostgreSqlWindows.Over(rows, "
+                + "row => (object)row.Item1, partition => partition.OrderBy(row => row.Item3), "
+                + "[ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING], "
+                + "(row, window) => (row.Item1, row.Item2, row.Item3, "
+                + "window.Rows.Sum(row => row.Item3), "
+                + "window.Rows.LongCount(row => (row.Item3 != null)))), null, null, null, "
+                + "(row, window) => ((row.Item1, row.Item2, row.Item3, row.Item4, row.Item5, "
+                + "Math.Truncate(((Math.Abs((decimal)row.Item4) * 10000000000000000000000000000m) "
+                + "* 10000000000000000000000000000m)), ",
+            rewritten,
+            StringComparison.Ordinal
+        );
+        Assert.EndsWith(
+            ", null, null, null, (row, window) => ((row.Item1.Item1, row.Item1.Item2, row.Item1.Item3), "
+                + "(((decimal)row.Item1.Item5 == 0m) ? null : (decimal?)(((((decimal)row.Item1.Item4 < 0m) "
+                + "? -1m : 1m) * Math.Truncate((((((2m * row.Item1.Item6) * row.Item2.Item1) + row.Item1.Item7) "
+                + "- ((((2m * row.Item1.Item6) * row.Item2.Item1) + row.Item1.Item7) "
+                + "% (2m * row.Item1.Item7))) / (2m * row.Item1.Item7)))) / row.Item2.Item1))))",
+            rewritten,
+            StringComparison.Ordinal
+        );
+    }
+
+    // What the average is of, followed to where the rows below compute it: a
+    // quotient PostgreSQL rounds keeps the window, an exact one does not.
+    public static TheoryData<Expression, bool> Below =>
+        new()
+        {
+            { Mean(rows => rows.Select(row => Of(row, row.Amount / 3m))), true },
+            { Mean(rows => rows.Select(row => Of(row, row.Amount * 3m))), false },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, row.Amount / 3m))
+                        .Where(row => row.Id > 1)
+                        .OrderBy(row => row.Id)
+                        .Skip(1)
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 3m)) / 3m))
+                ),
+                false
+            },
+            {
+                Mean(rows =>
+                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 2m)) / 3m))
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Join(
+                        rows.Select(row => Of(row, row.Amount / 3m)),
+                        left => left.Id,
+                        right => right.Id,
+                        (left, right) => new Reading(left.Id, left.Group, right.Amount)
+                    )
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.Join(
+                        rows.Select(row => new ValueTuple<long, decimal?>(
+                            row.Id,
+                            row.Amount / 3m
+                        )),
+                        left => left.Id,
+                        right => right.Item1,
+                        (left, right) => new Reading(right.Item1, left.Group, left.Amount)
+                    )
+                ),
+                false
+            },
+            {
+                Mean(rows =>
+                    rows.GroupBy(row => row.Group)
+                        .Select(group => new Reading(
+                            1L,
+                            group.Key,
+                            group.Average(row => row.Amount)
+                        ))
+                ),
+                true
+            },
+            {
+                Mean(rows =>
+                    rows.GroupBy(row => row.Group)
+                        .Select(group => new Reading(
+                            1L,
+                            group.Key,
+                            group.Sum(row => row.Amount)
+                        ))
+                ),
+                false
+            },
+            {
+                Mean(rows => rows.Concat(rows.Select(row => Of(row, row.Amount / 3m)))),
+                true
+            },
+        };
+
+    [Theory]
+    [MemberData(nameof(Below))]
+    public void AverageOfRoundedQuotientsOfTheRowsBelowIsKept(Expression tree, bool kept)
+    {
+        Assert.Equal(
+            kept,
+            Rewritten(tree).StartsWith("PureQLWindows.Over(", StringComparison.Ordinal)
+        );
+    }
+
+    // The average of the amount over all rows of a query over the readings.
+    private static Expression Mean(
+        Expression<Func<IQueryable<Reading>, IQueryable<Reading>>> rows
+    )
+    {
+        Expression<
+            Func<IQueryable<Reading>, IQueryable<ValueTuple<Reading, decimal?>>>
+        > mean = source =>
+            source.Over(
+                row => new ValueTuple(),
+                partition => partition,
+                row => new ValueTuple(),
+                PureQLFrame.Partition,
+                window => new ValueTuple<Reading, decimal?>(
+                    window.Row,
+                    window.Rows.Average(row => row.Amount)
+                )
+            );
+
+        return new Replaced(mean.Parameters[0], new Inlined().Visit(rows.Body)).Visit(
+            mean.Body
+        );
+    }
+
+    // Stands for the reading with another amount in the queries above.
+    private static Reading Of(Reading row, decimal? amount)
+    {
+        return new Reading(row.Id, row.Group, amount);
+    }
+
+    private sealed class Inlined : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            return node.Method.Name == nameof(Of)
+                ? Expression.New(
+                    typeof(Reading).GetConstructors()[0],
+                    Expression.Field(node.Arguments[0], "Item1"),
+                    Expression.Field(node.Arguments[0], "Item2"),
+                    Visit(node.Arguments[1])
+                )
+                : base.VisitMethodCall(node);
+        }
+    }
+
+    // Read lazily what may fail stays in memory, but not where every row
+    // evaluates it too.
+    [Fact]
+    public void LazyAverageEveryRowEvaluatesTooIsRewritten()
+    {
+        Expression lazy = Ranked(window => new ValueTuple<Reading, decimal?>(
+            window.Row,
+            window.Row.Id == 1 ? null : window.Rows.Average(row => row.Amount * 2m)
+        ));
+
+        Assert.Equal(TreeText.Of(lazy), Rewritten(lazy));
+        Assert.DoesNotContain(
+            "PureQL",
+            Rewritten(
+                Ranked(window => new ValueTuple<Reading, decimal?>(
+                    window.Row,
+                    window.Rows.Average(row => row.Amount * 2m) == null
+                        ? null
+                        : window.Rows.Average(row => row.Amount * 2m)
+                ))
+            ),
+            StringComparison.Ordinal
+        );
+    }
+
+    public static TheoryData<Expression, string> Firsts =>
+        new()
+        {
+            {
+                Framed(
+                    PureQLFrame.Rows(2, 0),
+                    window => new ValueTuple<Reading, long>(
+                        window.Row,
+                        window
+                            .Rows.OrderBy(row => row.Amount)
+                            .Select(row => row.Id)
+                            .FirstOrDefault()
+                    )
+                ),
+                "[ROWS BETWEEN 2 PRECEDING AND CURRENT ROW], (row, window) => "
+                    + "(row, PostgreSqlWindows.FirstValue(window, row => row.Item1)))"
+            },
+            {
+                Framed(
+                    PureQLFrame.Rows(2, 0),
+                    window => new ValueTuple<Reading, long>(
+                        window.Row,
+                        window
+                            .Rows.OrderByDescending(row => row.Amount)
+                            .Select(row => row.Id)
+                            .FirstOrDefault()
+                    )
+                ),
+                "[ROWS BETWEEN 2 PRECEDING AND CURRENT ROW], (row, window) => "
+                    + "(row, PostgreSqlWindows.LastValue(window, row => row.Item1)))"
+            },
+            {
+                Ranked(window => new ValueTuple<Reading, long>(
+                    window.Row,
+                    window
+                        .Rows.OrderBy(row => row.Group)
+                        .Select(row => row.Id)
+                        .FirstOrDefault()
+                )),
+                "partition => partition.OrderBy(row => row.Item2), "
+                    + "[ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING], "
+                    + "(row, window) => (row.Item1, row.Item2, row.Item3, "
+                    + "PostgreSqlWindows.FirstValue(window, row => row.Item1))), null, null, null, "
+                    + "(row, window) => ((row.Item1, row.Item2, row.Item3), row.Item4))"
+            },
+        };
+
+    [Theory]
+    [MemberData(nameof(Firsts))]
+    public void FirstIsTheFirstOrTheLastValueOfItsOrder(Expression tree, string window)
+    {
+        Assert.EndsWith(window, Rewritten(tree), StringComparison.Ordinal);
+    }
+
+    // Past the length of the names of its columns the rows are held in
+    // tuples of their values, and each window reads through the last.
+    [Fact]
+    public void WindowOverRowsWhoseColumnNamesCollideHoldsThemInShorterTuples()
     {
         Expression tree = Tree(rows =>
             rows.Over(
@@ -247,23 +506,58 @@ public sealed class WindowTests
                 )
             )
         );
-        Expression deep = tree;
 
-        for (int pass = 0; pass < 11; pass++)
+        for (int pass = 0; pass < 20; pass++)
         {
-            deep = Over(deep);
+            tree = Over(tree);
         }
 
+        string rewritten = Rewritten(tree);
+
+        Assert.DoesNotContain("PureQLWindows", rewritten, StringComparison.Ordinal);
+        Assert.Equal(21, Count(rewritten, "PostgreSqlWindows.Over("));
+        Assert.Equal(1, Count(rewritten, ".Select(held => "));
         Assert.DoesNotContain(
-            "PureQLWindows",
-            Rewritten(Over(tree)),
+            string.Join(
+                ".",
+                Enumerable.Repeat("row", 1).Concat(Enumerable.Repeat("Item1", 11))
+            ),
+            rewritten,
             StringComparison.Ordinal
         );
-        Assert.StartsWith(
-            "PureQLWindows.Over(",
-            Rewritten(deep),
-            StringComparison.Ordinal
-        );
+        Assert.Equal(tree.Type, Rewriter.Rewritten(tree).Type);
+    }
+
+    // A filter over those rows reads the values they hold, and so does what
+    // reads the filtered rows: another filter and another window.
+    [Fact]
+    public void FilterOfRowsHeldInShorterTuplesReadsWhatTheyHold()
+    {
+        Expression tree = Expression.Parameter(typeof(IQueryable<Reading>), "rows");
+
+        for (int pass = 0; pass < 12; pass++)
+        {
+            tree = Over(tree);
+        }
+
+        string rewritten = Rewritten(Over(Filtered(Filtered(tree))));
+
+        Assert.DoesNotContain("PureQLWindows", rewritten, StringComparison.Ordinal);
+        Assert.Equal(2, Count(rewritten, ".Where(row => (row.Item3.Item1 > 1L))"));
+        Assert.Equal(1, Count(rewritten, ".Select(held => "));
+    }
+
+    // A window that passes the rows of its frame through an operator that
+    // gives rows cannot be read over other tuples.
+    [Fact]
+    public void WindowWhoseLambdaGivesARowIsKeptWhereItsRowsAreHeldOtherwise()
+    {
+        Expression tree = Ranked(window => new ValueTuple<Reading, decimal?>(
+            window.Row,
+            window.Rows.Select(row => row).Average(row => row.Amount)
+        ));
+
+        Assert.Equal(TreeText.Of(tree), Rewritten(tree));
     }
 
     [Fact]
@@ -451,11 +745,41 @@ public sealed class WindowTests
         return new Replaced(tree.Parameters[0], rows).Visit(tree.Body);
     }
 
+    // The rows whose last count is above 1.
+    private static Expression Filtered(Expression rows)
+    {
+        ParameterExpression row = Expression.Parameter(
+            rows.Type.GetGenericArguments()[0],
+            "row"
+        );
+
+        return Expression.Call(
+            typeof(Queryable),
+            nameof(Queryable.Where),
+            [row.Type],
+            rows,
+            Expression.Quote(
+                Expression.Lambda(
+                    Expression.GreaterThan(
+                        Expression.Field(row, "Item2"),
+                        Expression.Constant(1L)
+                    ),
+                    row
+                )
+            )
+        );
+    }
+
     private static Expression Tree<TResult>(
         Expression<Func<IQueryable<Reading>, IQueryable<TResult>>> query
     )
     {
         return query.Body;
+    }
+
+    private static int Count(string text, string part)
+    {
+        return text.Split(part, StringSplitOptions.None).Length - 1;
     }
 
     private static string Rewritten(Expression tree)

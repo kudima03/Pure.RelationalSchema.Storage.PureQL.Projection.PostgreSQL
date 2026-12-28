@@ -242,11 +242,10 @@ public sealed class WindowEdgeTests
         );
     }
 
-    // Without an order every row of the partition is a peer of every other;
-    // the ratios, which need the rows of the partition, stay in memory, the
-    // ranks are those of peers.
+    // Without an order every row of the partition is a peer of every other:
+    // none is before it, and all are up to it.
     [Fact]
-    public void RatioOfAWindowWithoutAnOrderIsKept()
+    public void RatioOfAWindowWithoutAnOrderIsThatOfPeers()
     {
         Expression percent = Window(
             partition => partition,
@@ -262,13 +261,13 @@ public sealed class WindowEdgeTests
             )
         );
 
-        Assert.StartsWith(
-            "PureQLWindows.Over(",
+        Assert.EndsWith(
+            "(row, window) => (row, 0m))",
             Rewritten(percent),
             StringComparison.Ordinal
         );
-        Assert.StartsWith(
-            "PureQLWindows.Over(",
+        Assert.EndsWith(
+            "(row, window) => (row, 1m))",
             Rewritten(cumulative),
             StringComparison.Ordinal
         );
