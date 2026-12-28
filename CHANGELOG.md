@@ -9,29 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `asString` of a `boolean`, a `date`, a `time`, a `datetime` and a `decimal`, and every reading of text (`asInteger`, `asDecimal`, `asBoolean`, `asDate`, `asTime`, `asDatetime`, `asUuid` and their `tryAs...`) run in PostgreSQL, with exactly the interpreter's result whatever the settings of the session. A text is cast only where it is the one spelling of its type's literal. The arithmetic a decimal's text is made of is computed again and rounded to 28 digits at every operation, as the specification does; where that cannot be done (a quotient a subquery computed, very deep arithmetic) the query still runs in memory.
+- Decimal arithmetic in PostgreSQL is the specification's: `add`, `subtract`, `multiply`, `divide`, `sum` and `average` of decimals are computed exactly and rounded once, half away from zero, to 28 digits at every operation, and one of magnitude 10^28 or more fails the statement, wherever a query reads it: in its columns, a filter, `having`, an order, a group key, a window or a subquery ([#19](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/19)). Nothing is rounded where a result cannot have more digits (integers, and integers with short constants).
+- `power`, `sqrt`, `exp`, `ln`, `log10`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2` run in PostgreSQL, correctly rounded to 28 digits; an operand outside the domain of a function fails the statement.
+- `asString` of a `boolean`, a `date`, a `time`, a `datetime` and a `decimal`, and every reading of text (`asInteger`, `asDecimal`, `asBoolean`, `asDate`, `asTime`, `asDatetime`, `asUuid` and their `tryAs...`) run in PostgreSQL, with exactly the interpreter's result whatever the settings of the session. A text is cast only where it is the one spelling of its type's literal.
 - `substring`, `position` with a start, `trim` / `trimStart` / `trimEnd` of removables of one code point each (literals or parameters), `concatWith`, and `padStart` / `padEnd` to a literal or parameter length up to 1000 run in PostgreSQL. A start below 1 or a negative length fails the statement, for the rows that compute it.
 - `week`, `weekYear`, `dateDiffMonths` and `datetimeDiffMonths` without a zone, and `timeFromParts`, run in PostgreSQL: every date and time function without a time zone now does.
 - `truncate`, `round` of an integer and `round` of a decimal half to even with `digits` computed by a row, and `truncate` and `round` of an integer with `digits` below the largest power of ten a value has (`-29` for a decimal, `-19` for `truncate` of an integer), run in PostgreSQL.
-- `variancePopulation`, `varianceSample`, `covariancePopulation`, `covarianceSample`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them rounded once to the specification's 28 digits. A query that computes one of values made with `divide` or `average` still runs in memory, as do `standardDeviation...`, `correlation`, `median`, the percentiles and `mode`.
+- `variancePopulation`, `varianceSample`, `standardDeviationPopulation`, `standardDeviationSample`, `covariancePopulation`, `covarianceSample`, `correlation`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them, or its root, rounded once to the specification's 28 digits. `median`, the percentiles and `mode` still run in memory.
 - `average` over a window runs in PostgreSQL, also of dates, datetimes and times: the sum and the count of the window, divided exactly and rounded once to 28 digits.
+- `min` and `max` of uuids over a window run in PostgreSQL.
 - `first` and `last` over a window run in PostgreSQL: in any order over the whole partition, and over a frame in the order of the window, its first keys or the reverse of them.
 - `"all"` in a range towards smaller keys over a date or a datetime that may be null, and a range in days on one side and in months on the other, run in PostgreSQL.
 - `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
-- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 108 are still refused and run in memory, where 148 were.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 91 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
+
+### Changed
+
+- Takes `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.12.0, whose `PostgreSqlNumeric` rounds a decimal once in the statement. PostgreSQL 13 or later is needed.
+- A result of 10^28 or more fails the statement with the SQLSTATE 22P02 and a message that names the operation.
+- A tree is rewritten once also by a dataset of a dataset.
 
 ### Fixed
 
+- A selected quotient is rounded once: `divide(17, 11)` was 1.545454545454545454545454546 for 1.545454545454545454545454545. Three samples whose decimals differed in the last digit after arithmetic over several quotients are exact.
+- Arithmetic over long decimals is read: `add(0.0000000000000000000000000001, 10)`, `multiply(0.0000000000000000000000000001, 0.1)` and a `sum` of long decimals failed with an `OverflowException`.
+- A filter, `having` and an order compare the rounded result of decimal arithmetic: `multiply(0.0000000000000000000000000001, 0.1)` was above 0, `divide(4, 3)` was not `1.333333333333333333333333333`, and `multiply(9999999999999999999999999999, 2)` did not fail (#19).
+- A `double precision` or `real` cell of more than 28 decimal places is rounded as the interpreter reads it, also where a query computes with it or compares it.
 - `round` of a decimal to `digits` from -28 to -23 that a row computes or a parameter gives scales by the exact power of ten, where it was scaled by that of a double: `round(2469135780246913578024691.34, -24)` was 1999999999999999966445568 for 2000000000000000000000000.
 - `round` of a decimal to `digits` a row computes is read where the value has many digits before the point: `round(12345678901234.56789012345678, 10)` failed with an `OverflowException`.
-- A query of more than about ten window functions runs in PostgreSQL, also under a filter over them: the columns of its rows were named by paths that share the 63 characters PostgreSQL keeps of a name, and the query ran in memory.
+- A query of more than about ten window functions runs in PostgreSQL, also under a filter over them and with statistics: the columns of its rows were named by paths that share the 63 characters PostgreSQL keeps of a name, and the query ran in memory.
 - A window function that may fail, read under a check of its own value for null, runs in PostgreSQL: every row evaluates it in the check.
 - `round` and `truncate` whose `digits` read no row and fail (`modulo(1, 0)`, `asInteger("x")`) are an error only where a row evaluates them: the query failed also where none does.
 - `round` and `truncate` of a decimal to literal or parameter `digits` above 0 are read where the value has many digits before the point: `round(12345678901234.56789012345678, 16)` failed with an `OverflowException` or an `IndexOutOfRangeException`, as the places PostgreSQL fills with zeros are more digits than a decimal is read with.
 - `round` of a decimal to literal or parameter `digits` below 0 fails where the result reaches 10^28, as the specification does: `round(9999999999999999999999999999, -1)`, compared in a filter, was 10^28.
-- `asString` of a decimal read from the text of another (`asString(average(asDecimal(asString(divide(id, 3)))))`) runs in memory where the statement would repeat a value more than 150 times, also inside the inner text: PostgreSQL took longer than the timeout of the command, and the query failed.
-- Arithmetic over `percentRank` and `cumulativeDistribution` (`add(100, percentRank())`) is rounded to 28 digits in PostgreSQL, also over the columns of a subquery, and runs in memory where that would repeat a value more than 150 times: a sum or a product of a ratio of 28 places failed with an `OverflowException` when it was read. `asString` of one runs in PostgreSQL, where it failed with a `FormatException`.
-- A sum, a difference or a product of decimals of 28 digits, read from a text (`asDecimal`, `tryAsDecimal`) or computed by a statistic, in a group, over all rows, over a window or over the columns of a subquery, is rounded to 28 digits in PostgreSQL, or runs in memory where that would repeat a value more than 150 times or a recursion computes it: PostgreSQL holds it with more digits than a decimal is read with, and the query failed with an `OverflowException`.
+- Arithmetic over `percentRank` and `cumulativeDistribution` (`add(100, percentRank())`) is read, and `asString` of one runs in PostgreSQL: they failed with an `OverflowException` and a `FormatException`.
 
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 
