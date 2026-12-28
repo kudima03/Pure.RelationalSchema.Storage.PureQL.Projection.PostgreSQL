@@ -226,15 +226,7 @@ public sealed class FramesTests
                 "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"
             },
             { false, "date?", null, Number, "0", Number, null },
-            {
-                false,
-                "date?",
-                "0",
-                Number,
-                null,
-                Number,
-                "RANGE BETWEEN CURRENT ROW AND INTERVAL '315537897600 seconds' FOLLOWING"
-            },
+            { false, "date?", "0", Number, null, Number, null },
             {
                 false,
                 "date",
@@ -274,15 +266,7 @@ public sealed class FramesTests
                 Days,
                 "RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING"
             },
-            {
-                false,
-                "date?",
-                "0",
-                Number,
-                "5000000",
-                Days,
-                "RANGE BETWEEN CURRENT ROW AND INTERVAL '315537897600 seconds' FOLLOWING"
-            },
+            { false, "date?", "0", Number, "5000000", Days, null },
             // Seconds, rounded to microseconds half away from zero.
             {
                 false,
@@ -312,15 +296,7 @@ public sealed class FramesTests
                 "RANGE BETWEEN INTERVAL '0.000001 seconds' PRECEDING AND CURRENT ROW"
             },
             { false, "datetime?", null, Number, "0", Number, null },
-            {
-                false,
-                "datetime?",
-                "0",
-                Number,
-                null,
-                Number,
-                "RANGE BETWEEN CURRENT ROW AND INTERVAL '315537897600 seconds' FOLLOWING"
-            },
+            { false, "datetime?", "0", Number, null, Number, null },
             // Months.
             {
                 false,
@@ -349,15 +325,7 @@ public sealed class FramesTests
                 Months,
                 "RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING"
             },
-            {
-                false,
-                "date?",
-                "0",
-                Number,
-                "200000",
-                Months,
-                "RANGE BETWEEN CURRENT ROW AND INTERVAL '119988 months' FOLLOWING"
-            },
+            { false, "date?", "0", Number, "200000", Months, null },
             { false, "date", "56001", Months, "0", Number, null },
             {
                 false,
@@ -370,15 +338,7 @@ public sealed class FramesTests
             },
             // Descending, the side after the row reaches smaller dates.
             { true, "date?", "1", Days, null, Number, null },
-            {
-                true,
-                "date?",
-                null,
-                Number,
-                "1",
-                Days,
-                "RANGE BETWEEN INTERVAL '315537897600 seconds' PRECEDING AND INTERVAL '86400 seconds' FOLLOWING"
-            },
+            { true, "date?", null, Number, "1", Days, null },
             { true, "date", "0", Number, "1721001", Days, null },
             {
                 true,
@@ -458,6 +418,34 @@ public sealed class FramesTests
         Assert.True(clause.Apart);
         Assert.Equal(
             "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
+            clause.Frame!.TextValue
+        );
+    }
+
+    // So is "all" towards greater ones: PostgreSQL before 15 reads no interval of
+    // as many seconds as the calendar has.
+    [Theory]
+    [InlineData(null, Days)]
+    [InlineData(4_000_000, Days)]
+    [InlineData(null, Months)]
+    public void AllTowardsGreaterDatesKeepsTheNullKeysApart(
+        int? following,
+        PureQLRangeUnit unit
+    )
+    {
+        Frames.Clause clause = Assert.Single(
+            Frames
+                .Of(
+                    PureQLFrame.Range(false, 0, Number, following, unit),
+                    true,
+                    typeof(DateOnly?)
+                )
+                .Clauses()
+        );
+
+        Assert.True(clause.Apart);
+        Assert.Equal(
+            "RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING",
             clause.Frame!.TextValue
         );
     }

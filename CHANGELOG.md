@@ -27,7 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `first` and `last` over a window run in PostgreSQL: in any order over the whole partition, and over a frame in the order of the window, its first keys or the reverse of them.
 - `"all"` in a range towards smaller keys over a date or a datetime that may be null, and a range in days on one side and in months on the other, run in PostgreSQL.
 - `percentRank` and `cumulativeDistribution` over an order of constants run in PostgreSQL.
-- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 15 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
+- A window function read lazily (under `if`, `coalesce`, `and` or `or`) whose operands may fail runs in PostgreSQL: they are computed only for the rows in the frame of a row that reaches the function. `any` and `all` of such a predicate still run in memory.
+- `first` and `last` over a window with a predicate, or over a frame in any order, `min` and `max` of strings and `countDistinct` over a window, and `concatAll` over a window, in any order over the whole partition and in the order of the window over a frame, run in PostgreSQL.
+- `previous` and `next` of a null datetime with a default run in PostgreSQL.
+- A recursive subquery whose step groups by keys it all selects runs in PostgreSQL.
+- An aggregate under a condition that reads an aggregate runs in PostgreSQL where the arithmetic in its selector cannot be out of range: a product with 0.1 or less, or one of at most 28 digits.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 11 are still refused and run in memory, where 148 were. Every other one gives the text of every cell the interpreter gives in memory.
 
 ### Changed
 
@@ -38,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `average` with a predicate no longer fails for a row whose selector fails and whose predicate is null, which the aggregate does not read.
+- A window read lazily whose `partitionBy` or `orderBy` may fail fails the query only where a row reaches the function, as the specification has it.
+- A query of more than about ten window functions that sorts by a string and rounds what they compute runs in PostgreSQL.
 - A selected quotient is rounded once: `divide(17, 11)` was 1.545454545454545454545454546 for 1.545454545454545454545454545. Three samples whose decimals differed in the last digit after arithmetic over several quotients are exact.
 - Arithmetic over long decimals is read: `add(0.0000000000000000000000000001, 10)`, `multiply(0.0000000000000000000000000001, 0.1)` and a `sum` of long decimals failed with an `OverflowException`.
 - A filter, `having` and an order compare the rounded result of decimal arithmetic: `multiply(0.0000000000000000000000000001, 0.1)` was above 0, `divide(4, 3)` was not `1.333333333333333333333333333`, and `multiply(9999999999999999999999999999, 2)` did not fail (#19).

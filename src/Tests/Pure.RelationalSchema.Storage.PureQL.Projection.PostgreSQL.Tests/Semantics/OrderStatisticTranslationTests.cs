@@ -208,8 +208,8 @@ public sealed class OrderStatisticTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // PostgreSQL computes a window function for every row, also those that do not
-    // read it, and an aggregate of a group whose condition reads none for the groups
+    // PostgreSQL computes a window function for every row, but the value only for the
+    // frames of the rows that read it, and an aggregate of a group whose condition reads none for the groups
     // that do.
     [Fact]
     public void FailingValueFailsOnlyWhereItIsRead()
@@ -217,7 +217,7 @@ public sealed class OrderStatisticTranslationTests(PostgreSqlDatabase database)
         string never = Compare("greaterThan", Field("id"), Integer(100));
         string key = $$"""{"key": "k", "type": {{Type("integer", true)}} }""";
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Plain([If(never, Median(Failing, Partition), Null("decimal"))])
         );

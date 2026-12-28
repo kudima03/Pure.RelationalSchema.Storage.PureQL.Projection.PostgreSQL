@@ -307,10 +307,10 @@ public sealed class RecursionEdgeTranslationTests(PostgreSqlDatabase database)
         Fails(WalkOf(Recursive("walk", "8", Seed("1"), next)));
     }
 
-    // A grouped step is refused by the translator (PostgreSQL allows no
-    // aggregate in the recursive term) and runs in memory.
+    // PostgreSQL allows no aggregate in the recursive term: a step that groups by
+    // what it all passes on is the distinct rows of window aggregates.
     [Fact]
-    public void GroupedStepRunsInMemory()
+    public void GroupedStepIsTranslated()
     {
         string next = $$$"""
             {
@@ -328,7 +328,70 @@ public sealed class RecursionEdgeTranslationTests(PostgreSqlDatabase database)
             """;
         PureQLProjection actual = Same(WalkOf(Recursive("walk", "5", Seed("10"), next)));
 
+        Assert.Equal(QueryExecution.Translated, actual.Execution);
+    }
+
+    // The groups of a key that is not passed on may give equal rows, which are not
+    // one, a having filters the groups, and the distinct rows are those of the
+    // partitions: each such step runs in memory.
+    [Theory]
+    [InlineData("id", "")]
+    [InlineData(
+        "depth",
+        """
+            , "having": {
+                "operator": "greaterThan",
+                "type": {"name": "boolean"},
+                "left": {"operator": "count", "type": {"name": "integer"} },
+                "right": {"type": {"name": "integer"}, "value": 1}
+              }
+            """
+    )]
+    public void GroupedStepOfAnotherShapeRunsInMemory(string second, string having)
+    {
+        string next = $$$"""
+            {
+              "from": {"subquery": "walk"},
+              "where": {{{Before(3)}}},
+              "groupBy": [
+                {"alias": "depth", "expression": {{{Plus(Level("depth"), 1)}}}},
+                {"alias": "{{{second}}}2", "expression": {{{Level("id")}}}}
+              ]{{{having}}},
+              "select": [
+                {"alias": "depth", "expression": {"key": "depth", "type": {"name": "integer"} } },
+                {"alias": "id", "expression": {"operator": "count", "type": {"name": "integer"} } }
+              ]
+            }
+            """;
+        PureQLProjection actual = Same(WalkOf(Recursive("walk", "5", Seed("10"), next)));
+
         Assert.Equal(QueryExecution.InMemory, actual.Execution);
+    }
+
+    // The aggregates of the level's rows, also of a predicate.
+    [Fact]
+    public void GroupedStepWithAggregatesIsTranslated()
+    {
+        string next = $$$"""
+            {
+              "from": {"subquery": "walk"},
+              "where": {{{Before(3)}}},
+              "groupBy": [
+                {"alias": "depth", "expression": {{{Plus(Level("depth"), 1)}}}}
+              ],
+              "select": [
+                {"alias": "depth", "expression": {"key": "depth", "type": {"name": "integer"} } },
+                {"alias": "id", "expression": {
+                  "operator": "sum",
+                  "type": {"name": "integer"},
+                  "selector": {{{Level("id")}}}
+                } }
+              ]
+            }
+            """;
+        PureQLProjection actual = Same(WalkOf(Recursive("walk", "5", Seed("10"), next)));
+
+        Assert.Equal(QueryExecution.Translated, actual.Execution);
     }
 
     [Fact]

@@ -1073,18 +1073,47 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The translator refuses the minimum and the maximum of strings, which then
-    // run in memory, but not those of uuids.
+    // A null operand is no column of a type, so the default is told from it.
     [Theory]
-    [InlineData("min", "string", "label", QueryExecution.InMemory)]
-    [InlineData("max", "string", "label", QueryExecution.InMemory)]
-    [InlineData("min", "uuid", "uid", QueryExecution.Translated)]
-    [InlineData("max", "uuid", "uid", QueryExecution.Translated)]
-    public void ExtremeOfStringsOverAWindowRunsInMemory(
+    [InlineData("previous", "datetime", "\"2024-03-01T17:45:30.5Z\"")]
+    [InlineData("next", "datetime", "\"2024-03-01T17:45:30.5Z\"")]
+    [InlineData("previous", "string", "\"none\"")]
+    [InlineData("next", "integer", "7")]
+    public void NeighbourOfNullWithADefaultIsTranslated(
         string function,
         string type,
-        string field,
-        QueryExecution execution
+        string other
+    )
+    {
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Valued(
+                $$"""
+                {"operator": "{{function}}", "type": {{Type(type, true)}},
+                  "operand": {"type": {{Type(type, true)}}, "value": null},
+                  "default": {{Literal(type, other)}},
+                  "over": {"orderBy": [{"expression": {{Field("id")}} }]} }
+                """
+            )
+        );
+
+        _ = Assert.Single(
+            rows.Skip(1),
+            row => !row.EndsWith("| ", StringComparison.Ordinal)
+        );
+    }
+
+    // The translator refuses the minimum and the maximum of strings over a window,
+    // but not those of uuids: those of strings are read by their number.
+    [Theory]
+    [InlineData("min", "string", "label")]
+    [InlineData("max", "string", "label")]
+    [InlineData("min", "uuid", "uid")]
+    [InlineData("max", "uuid", "uid")]
+    public void ExtremeOfStringsAndUuidsOverAWindowIsTranslated(
+        string function,
+        string type,
+        string field
     )
     {
         PureQLQuery query = Valued(
@@ -1099,10 +1128,7 @@ public sealed class WindowEdgeTranslationTests(PostgreSqlDatabase database)
                 + "]}}"
         );
 
-        _ =
-            execution == QueryExecution.Translated
-                ? Translation.Translated(_database, query)
-                : Translation.Refused(_database, query);
+        _ = Translation.Translated(_database, query);
     }
 
     // A window is computed over the rows the filter keeps, before the order

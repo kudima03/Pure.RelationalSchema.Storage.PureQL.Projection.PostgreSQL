@@ -363,7 +363,7 @@ public sealed class WindowEdgeTests
                 PureQLRangeUnit.Number,
                 "119988",
                 PureQLRangeUnit.Months,
-                "RANGE BETWEEN CURRENT ROW AND INTERVAL '119988 months' FOLLOWING"
+                null
             },
             {
                 false,
@@ -399,7 +399,7 @@ public sealed class WindowEdgeTests
                 PureQLRangeUnit.Number,
                 "60",
                 PureQLRangeUnit.Seconds,
-                "RANGE BETWEEN INTERVAL '315537897600 seconds' PRECEDING AND INTERVAL '60 seconds' FOLLOWING"
+                null
             },
             {
                 true,

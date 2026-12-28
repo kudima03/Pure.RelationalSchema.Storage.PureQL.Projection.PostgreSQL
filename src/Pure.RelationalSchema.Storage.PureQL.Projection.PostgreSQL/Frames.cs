@@ -19,7 +19,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   as infinitely far). Two things differ, and are written around:
 //   - "All" is UNBOUNDED, which reaches the null keys where the specification
 //     keeps a row whose key is not null out of their window and them out of
-//     its. Over a key that may be null it is a distance further than any
+//     its. Over a number that may be null it is a distance further than any
 //     two values of the key's type are apart instead, which never reaches a
 //     null key.
 //   - PostgreSQL subtracts a distance from a date or a datetime as a
@@ -27,13 +27,14 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //     (before the row ascending, after it descending) is written only up to
 //     one that reaches no further back from 0001-01-01; a longer one is "all"
 //     over a key that cannot be null when it spans the calendar, and
-//     otherwise stays in memory, as "all" on that side does over a key that
-//     may be null. Towards greater keys a distance past the calendar is the
-//     calendar.
+//     otherwise stays in memory. Towards greater keys a distance past the
+//     calendar is "all", and "all" over a date or a datetime that may be null
+//     has no clause of its own: PostgreSQL before 15 reads no interval of as many
+//     seconds as the calendar has.
 // Written says the frame clause of the window as it is; Clauses also those of
 // the windows the frame is read from where it has none:
-//   - "all", or a distance past the calendar, towards smaller keys over a key
-//     that may be null is UNBOUNDED in a partition of the rows whose key is not
+//   - "all", or a distance past the calendar, over a date or a datetime that may
+//     be null is UNBOUNDED in a partition of the rows whose key is not
 //     null apart from those whose key is (Apart): the first never reach a null
 //     key, and the window of the others is all of them, each other's peers.
 //   - A range whose two sides are in days and in months, which one interval
@@ -214,12 +215,12 @@ internal sealed class Frames
 
         (bool written, decimal? subtracted) = Before(smaller, span);
 
-        if (!written)
+        if (!written || (NullableKey && !(greater < span.Calendar)))
         {
             return false;
         }
 
-        decimal? added = After(greater, span);
+        decimal? added = greater < span.Calendar ? greater : null;
         decimal? before = _frame.Descending ? added : subtracted;
         decimal? after = _frame.Descending ? subtracted : added;
 
@@ -245,15 +246,6 @@ internal sealed class Frames
         return distance <= span.Safe ? (true, distance)
             : !NullableKey && distance >= span.Calendar ? (true, null)
             : (false, null);
-    }
-
-    // The distance towards greater values: "all" or one past the calendar is
-    // the calendar over a key that may be null, and unbounded otherwise.
-    private decimal? After(decimal? distance, Span span)
-    {
-        return distance is decimal value && value < span.Calendar ? value
-            : NullableKey ? span.Calendar
-            : null;
     }
 
     private static TimeSpan? Duration(decimal? amount, decimal unit)

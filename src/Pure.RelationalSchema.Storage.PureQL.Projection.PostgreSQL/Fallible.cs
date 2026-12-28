@@ -13,7 +13,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // UnicodeText, which every text has, the regular expressions, whose patterns
 // are known here (RegularExpressions, Removables), and LINQ's own operators
 // (whose lambdas are visited in their turn). Arithmetic overflows and divides
-// by zero, and a function may refuse its argument.
+// by zero, and a function may refuse its argument, but arithmetic of so few digits
+// that no result is out of range (Precision) does neither.
 internal sealed class Fallible : ExpressionVisitor
 {
     private bool _found;
@@ -25,8 +26,27 @@ internal sealed class Fallible : ExpressionVisitor
         return fallible._found;
     }
 
+    // Both conditions, the second evaluated only where the first is true: the first
+    // may be null in PostgreSQL, where it is false in the tree, and NULL AND a
+    // condition evaluates the condition.
+    public static Expression Both(Expression first, Expression second)
+    {
+        return Is(second)
+            ? Expression.Condition(first, second, Expression.Constant(false))
+            : Expression.AndAlso(first, second);
+    }
+
     public override Expression? Visit(Expression? node)
     {
+        if (
+            node is MethodCallExpression rounded
+            && Precision.IsScaledDown(rounded, out Expression? value)
+        )
+        {
+            _ = Visit(value);
+            return node;
+        }
+
         _found |= node is not null && !IsSafe(node);
         return _found ? node : base.Visit(node);
     }
@@ -49,6 +69,10 @@ internal sealed class Fallible : ExpressionVisitor
                 || IsCell(call)
                 || Decimals.IsMean(call)
                 || UnicodeText.IsMapping(call),
+            BinaryExpression operation
+                when Nullable.GetUnderlyingType(operation.Type) == typeof(decimal)
+                    || operation.Type == typeof(decimal) => Precision.IsWithin(operation)
+                || operation.NodeType == ExpressionType.Coalesce,
             NewExpression created => created.Type.FullName?.StartsWith(
                 "System.ValueTuple",
                 StringComparison.Ordinal

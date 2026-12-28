@@ -130,6 +130,61 @@ public sealed class CombinedFunctionTranslationTests(PostgreSqlDatabase database
         );
     }
 
+    // The provider walked the row of all the windows for every operator of the subquery
+    // that counts the months, which took seconds beside three windows and minutes
+    // beside four.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MonthsAreCountedBesideManyWindows(bool lazy)
+    {
+        string months = Months(SplitPart(Text("UTC|Asia/Tokyo"), Text("|"), One));
+        string divided =
+            $$"""{"operator": "integerDivide", "type": {{Type("integer")}}, "left": {{Int("100")}}, "right": {{Field("id")}} }""";
+        IEnumerable<string> windows = Enumerable
+            .Range(1, 6)
+            .Select(preceding =>
+                Statistic(
+                    "average",
+                    "decimal",
+                    lazy ? divided : Field("id"),
+                    $$""", "over": {"orderBy": [{"expression": {{Field("id")}} }], "frame": {"preceding": {{preceding}}, "following": 1} }"""
+                )
+            )
+            .Select(window =>
+                lazy
+                    ? If(
+                        "decimal",
+                        Compare("greaterThan", Field("id"), Int("4")),
+                        window,
+                        Literal("decimal", "\"0\"")
+                    )
+                    : window
+            );
+        string columns = string.Concat(
+            windows.Select(
+                (window, index) =>
+                    $$""", {"alias": "w{{index}}", "expression": {{window}} }"""
+            )
+        );
+
+        _ = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "t.readings"},
+                  "select": [
+                    {"alias": "id", "expression": {{Field("id")}} },
+                    {"alias": "months", "expression": {{months}} }{{columns}}
+                  ],
+                  "orderBy": [{"column": "id"}]
+                }
+                """
+            )
+        );
+    }
+
     // A name that is none fails the rows that read it, and no other.
     [Fact]
     public void ComputedTextThatNamesNoZoneFailsWhereItIsRead()
@@ -142,7 +197,7 @@ public sealed class CombinedFunctionTranslationTests(PostgreSqlDatabase database
         string nothing = "{\"type\": " + Type("datetime", true) + ", \"value\": null}";
 
         Translation.Fails(_database, Valued(Statistic("median", "datetime", nowhere)));
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Valued(
                 "{\"operator\": \"if\", \"type\": "

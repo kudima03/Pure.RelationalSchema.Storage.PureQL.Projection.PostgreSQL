@@ -118,12 +118,17 @@ internal sealed class OrderStatistic
             .Select(type => type.IsGenericType ? type : null)
             .First(type => type?.GetGenericTypeDefinition() == typeof(IEnumerable<>))!
             .GetGenericArguments()[0];
-        LambdaExpression? within =
-            element == typeof(DateOnly?) ? Day
-            : element == typeof(DateTime?) ? Moment
-            : null;
+        LambdaExpression? within = Within(element);
 
         return within is null ? values : Call(nameof(Enumerable.Select), values, within);
+    }
+
+    // The check of one date or datetime, null for a value of another type.
+    public static LambdaExpression? Within(Type type)
+    {
+        return type == typeof(DateOnly?) ? Day
+            : type == typeof(DateTime?) ? Moment
+            : null;
     }
 
     private static Expression<Func<DateOnly?, DateOnly?>> Day { get; } =

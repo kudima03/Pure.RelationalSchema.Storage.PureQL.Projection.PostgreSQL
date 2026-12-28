@@ -25,9 +25,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // of GROUP BY (an error of the server), and a COUNT(*) or a window function in
 // it is its own, of its one row. The translator writes what a Select computes
 // in the place where it is read, so the operands are named only where the rows
-// they read are those of tables (PlainRows). Elsewhere they are written as
-// often as they are read; operands that hold a time zone themselves would make
-// that a statement of megabytes, and the call is left as it is.
+// they read are those of tables (PlainRows), and not of many windows one over
+// another, whose rows the provider would walk for minutes (RowSize). Elsewhere they
+// are written as often as they are read; operands that hold a time zone themselves
+// would make that a statement of megabytes, and the call is left as it is.
 internal sealed class LocalMonths : ExpressionVisitor
 {
     private static readonly ConstantExpression OneRow = Expression.Constant(
@@ -42,7 +43,12 @@ internal sealed class LocalMonths : ExpressionVisitor
 
     private static readonly DateTime DayBefore = LastDay.AddDays(-1);
 
+    // The largest row (RowSize) the operators of a subquery are written over.
+    private const long Largest = 10_000;
+
     private PlainRows _rows = PlainRows.None;
+
+    private long _size = 1;
 
     private LocalMonths() { }
 
@@ -54,9 +60,12 @@ internal sealed class LocalMonths : ExpressionVisitor
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         PlainRows around = _rows;
+        long size = _size;
         _rows = around.Within(node);
+        _size = Math.Max(size, node.Arguments.Select(RowSize.Of).DefaultIfEmpty(1).Max());
         MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
         _rows = around;
+        _size = size;
 
         return
             IsLocal(call)
@@ -84,7 +93,7 @@ internal sealed class LocalMonths : ExpressionVisitor
         Expression right = call.Arguments[1];
         Expression name = zone is ConstantExpression ? zone : call.Arguments[2];
 
-        return _rows.Hold(call) ? Named(left, right, zone)
+        return _size <= Largest && _rows.Hold(call) ? Named(left, right, zone)
             : call.Arguments.Any(argument => Calls.In(argument, IsOfAZone)) ? call
             : Count(
                 Zones.Local(Shape.Of(Earlier, left, right), name),

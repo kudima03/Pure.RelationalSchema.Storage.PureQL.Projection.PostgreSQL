@@ -106,8 +106,8 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
     // n, which is 0 in the partition of the null group only, and the rows of
     // that partition do not evaluate it. PostgreSQL computes a window
     // function for every row of the query, whatever reads it, and would
-    // divide by zero: a window read lazily that aggregates what may fail
-    // stays in memory.
+    // divide by zero: the selector is computed only for the rows in the frame of
+    // one that evaluates the window.
     [Fact]
     public void WindowThatFailsOnlyWhereItIsNotEvaluatedIsNoError()
     {
@@ -121,7 +121,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
             + "]}}";
 
         Assert.Equal(
-            QueryExecution.InMemory,
+            QueryExecution.Translated,
             Same(
                 Valued(
                     If(
@@ -157,7 +157,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
             + Compare("greaterThan", window, Literal("integer", "0"))
             + "]}";
 
-        Assert.Equal(QueryExecution.InMemory, Same(Valued(guarded)).Execution);
+        Assert.Equal(QueryExecution.Translated, Same(Valued(guarded)).Execution);
     }
 
     // An aggregate of values that are only read cannot fail, so the window
@@ -200,10 +200,10 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // previous of what may fail, read lazily, stays in memory as an
-    // aggregate does.
+    // previous of what may fail, read lazily, is computed from what it reads of
+    // the row before.
     [Fact]
-    public void PreviousOfWhatMayFailReadLazilyRunsInMemory()
+    public void PreviousOfWhatMayFailReadLazilyIsTranslated()
     {
         string window =
             "{\"operator\": \"previous\", \"type\": "
@@ -215,7 +215,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
             + "}";
 
         Assert.Equal(
-            QueryExecution.InMemory,
+            QueryExecution.Translated,
             Same(
                 Valued(
                     If(
@@ -270,21 +270,22 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The aggregates PostgreSQL has no window form for, or computes
-    // otherwise, run in memory.
+    private static string TextsByLabel =>
+        $$"""
+            {"operator": "concatAll", "type": {{Type("string")}},
+              "selector": {{Field("label")}}, "separator": {{Literal("string", "\",\"")}},
+              "orderBy": [{"expression": {{Field("label")}} }],
+              "over": {"orderBy": [{"expression": {{Field(
+                "id"
+            )}} }], "frame": {"preceding": 1} } }
+            """;
+
+    // The texts of a frame in an order its rows are not in, which the translator does
+    // not join, run in memory.
     [Fact]
     public void AggregateWithoutAWindowFormRunsInMemory()
     {
-        string window =
-            "{\"operator\": \"countDistinct\", \"type\": "
-            + Type("integer")
-            + ", \"selector\": "
-            + Field("n")
-            + ", \"over\": {\"partitionBy\": ["
-            + Field("grp")
-            + "]}}";
-
-        Assert.Equal(QueryExecution.InMemory, Same(Valued(window)).Execution);
+        Assert.Equal(QueryExecution.InMemory, Same(Valued(TextsByLabel)).Execution);
     }
 
     // One window PostgreSQL computes and one that stays in memory in the
@@ -300,11 +301,7 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
               "select": [
                 {"alias": "id", "expression": {{Field("id")}}},
                 {"alias": "rank", "expression": {{Function("rank", ByGroup)}}},
-                {"alias": "distinct", "expression": {"operator": "countDistinct", "type": {{Type(
-                "integer"
-            )}}, "selector": {{Field("amount")}}, "over": {"partitionBy": [{{Field(
-                "grp"
-            )}}]} } }
+                {"alias": "texts", "expression": {{TextsByLabel}} }
               ],
               "orderBy": [{"expression": {{Field("id")}}}]
             }

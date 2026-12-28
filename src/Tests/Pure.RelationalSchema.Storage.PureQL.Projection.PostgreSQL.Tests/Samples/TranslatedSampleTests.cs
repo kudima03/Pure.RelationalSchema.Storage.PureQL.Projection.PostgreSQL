@@ -42,8 +42,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     internal static readonly HashSet<string> Refused =
     [
         "ContextsOfRecursiveStepsQuery",
-        "CountDistinctOverWindowsQuery",
-        "DeclaredOperatorTypesInGroupsQuery",
         "EveryAggregateOverARangeQuery",
         "EveryAggregateOverWindowsQuery",
         "EveryOperatorSignatureInAGroupedSelectQuery",
@@ -54,8 +52,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "PaddingAndJoiningCornersQuery",
         "PaddingAndJoiningInATotalQuery",
         "PaddingAndJoiningQuery",
-        "PathCountsPerDepthQuery",
-        "StreaksAndFirstValuesQuery",
     ];
 
     public static TheoryData<string> SamplesWithResult =>

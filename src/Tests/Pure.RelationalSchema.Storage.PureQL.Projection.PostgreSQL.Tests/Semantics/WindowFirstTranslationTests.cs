@@ -4,9 +4,9 @@ using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Da
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
 // first and last over windows: of any order over the whole partition, and of
-// the order of the window, its first keys or their reverse over a frame,
-// translated with exactly the interpreter's results; of any other order over
-// a frame, and with a predicate, in memory. Needs Docker.
+// the order of the window, its first keys or their reverse over a frame, of any
+// other order over a frame, and with a predicate, translated with exactly the
+// interpreter's results. Needs Docker.
 public sealed class WindowFirstTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {
@@ -97,12 +97,12 @@ public sealed class WindowFirstTranslationTests(PostgreSqlDatabase database)
         }
     }
 
-    // The rows of a frame are not in another order, FIRST_VALUE has no
-    // FILTER, and PostgreSQL has no window over a part of a frame.
+    // The rows of a frame are not in another order, and FIRST_VALUE has no
+    // FILTER: the row is found by its number in that order.
     [Theory]
     [InlineData("n", false)]
     [InlineData("id", true)]
-    public void FirstOfAFrameInAnotherOrderRunsInMemory(string field, bool descending)
+    public void FirstOfAFrameInAnotherOrderIsTranslated(string field, bool descending)
     {
         string over =
             "{\"orderBy\": ["
@@ -111,7 +111,7 @@ public sealed class WindowFirstTranslationTests(PostgreSqlDatabase database)
             + Key("id", false)
             + "], \"frame\": {\"preceding\": 2}}";
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Valued(
                 Function(
@@ -126,7 +126,7 @@ public sealed class WindowFirstTranslationTests(PostgreSqlDatabase database)
     }
 
     [Fact]
-    public void FirstWithAPredicateRunsInMemory()
+    public void FirstWithAPredicateIsTranslated()
     {
         string first = Function(
             "first",
@@ -136,7 +136,7 @@ public sealed class WindowFirstTranslationTests(PostgreSqlDatabase database)
             "{\"partitionBy\": [" + Field("grp") + "]}"
         );
 
-        _ = Translation.Refused(
+        _ = Translation.Translated(
             _database,
             Valued(
                 first[..^1]

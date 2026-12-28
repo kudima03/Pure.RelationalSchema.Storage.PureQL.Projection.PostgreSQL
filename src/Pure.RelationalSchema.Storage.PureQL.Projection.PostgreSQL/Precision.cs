@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
+using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
@@ -18,6 +20,34 @@ internal static class Precision
     public static bool IsWithin(Expression value)
     {
         return Of(value) is (int whole, int places) && whole + places <= Digits;
+    }
+
+    // Whether a product is rounded that is a tenth of the value multiplied at most:
+    // no decimal reaches 10^29, so the product is below 10^28 and in range.
+    public static bool IsScaledDown(
+        MethodCallExpression call,
+        [NotNullWhen(true)] out Expression? value
+    )
+    {
+        value =
+            call.Method.DeclaringType == typeof(PostgreSqlNumeric)
+            && call.Method.Name == nameof(PostgreSqlNumeric.Round)
+            && call.Arguments[0]
+                is BinaryExpression { NodeType: ExpressionType.Multiply } product
+                ? IsTenth(product.Right)
+                    ? product.Left
+                    : IsTenth(product.Left)
+                        ? product.Right
+                        : null
+                : null;
+        return value is not null;
+    }
+
+    private static bool IsTenth(Expression factor)
+    {
+        return Closed.IsFolded(factor)
+            && Closed.TryValue(factor, out decimal number)
+            && Math.Abs(number) <= 0.1m;
     }
 
     private static (int Whole, int Places)? Of(Expression value)
