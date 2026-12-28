@@ -22,11 +22,12 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // - modulo and integerDivide: PostgreSQL's numeric % is the exact remainder
 //   of the quotient truncated toward zero, and an exact multiple of the
 //   divisor divides exactly; bigint % -1 is 0.
-// - round and truncate with digits that are a literal or a parameter: ROUND
-//   to that many places (half away from zero, or half to even, which the
-//   translator decides itself), scaled by an exact multiplication by a power
-//   of ten for a negative number of places, and truncation as the operand
-//   less its exact remainder by that power.
+// - round and truncate with digits: ROUND to that many places (half away
+//   from zero, or half to even, which the translator decides itself), scaled
+//   by an exact multiplication by a power of ten for a negative number of
+//   places, and truncation as the operand less its exact remainder by that
+//   power. The power of ten of digits a row computes is a product of the
+//   powers of its bits, as POWER of a double is not exact above 10^22.
 // - quarter, dayOfWeek and microsecond, and startOfYear ... startOfSecond
 //   without a zone, built from the parts PostgreSQL extracts.
 //
@@ -44,8 +45,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   specification rejects.
 // - powers, roots, logarithms and trigonometry, correctly rounded to 28
 //   digits in the specification and computed by PostgreSQL to fewer.
-// - round and truncate with computed digits, and the parts and periods of a
-//   zone (the first instant of a local time, the zone database), the ISO
+// - the parts and periods of a zone (the first instant of a local time, the zone database), the ISO
 //   week, the months between and the month arithmetic of a zone, and dates
 //   and times from parts, whose seconds PostgreSQL takes as a double.
 internal static class Functions
@@ -124,6 +124,15 @@ internal static class Functions
                 typeof(MidpointRounding)
             )
         ] = Numbers.Round,
+        [
+            Key(
+                typeof(Math),
+                nameof(Math.Round),
+                typeof(decimal),
+                typeof(int),
+                typeof(MidpointRounding)
+            )
+        ] = Numbers.RoundToPlaces,
         [
             Key(
                 typeof(PureQLMath),

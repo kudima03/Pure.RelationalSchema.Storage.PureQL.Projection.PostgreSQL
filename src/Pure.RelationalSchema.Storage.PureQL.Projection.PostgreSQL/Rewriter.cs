@@ -189,6 +189,13 @@ internal sealed class Rewriter : ExpressionVisitor
             : visited;
     }
 
+    protected override Expression VisitUnary(UnaryExpression node)
+    {
+        UnaryExpression conversion = (UnaryExpression)base.VisitUnary(node);
+
+        return Numbers.PowerOfTen(conversion) ?? conversion;
+    }
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
