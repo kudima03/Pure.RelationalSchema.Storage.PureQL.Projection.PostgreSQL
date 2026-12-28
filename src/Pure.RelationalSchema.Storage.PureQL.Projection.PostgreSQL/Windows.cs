@@ -26,9 +26,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   a predicate as FILTER), which the translator renders as over a group.
 // The window is left as it is, and runs in memory, when its function is one
 // PostgreSQL computes otherwise: average (AVG of numeric keeps about 20
-// significant digits, not the specification's rounding to 28), and every
-// aggregate of PureQLAggregates (statistics, temporal means), which the
-// translator does not know; when its frame cannot be written for PostgreSQL
+// significant digits, not the specification's rounding to 28), and an
+// aggregate of PureQLAggregates (statistics, temporal means) but those that
+// Statistics writes as a quotient of sums over the frame afterwards; when its frame cannot be written for PostgreSQL
 // (Frames); when the columns of the rows it passes on would share their
 // first 63 characters (ColumnNames); and when a part of its value that not
 // every row evaluates (a branch of if, a later operand of coalesce, and or

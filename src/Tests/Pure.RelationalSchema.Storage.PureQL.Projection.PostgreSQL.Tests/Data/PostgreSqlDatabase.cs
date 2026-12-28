@@ -114,6 +114,23 @@ public sealed class PostgreSqlDatabase : IDisposable
         }
     }
 
+    // The decimals of the one column a statement selects.
+    public IReadOnlyList<decimal> Decimals(string statement)
+    {
+        _ = Datasets;
+        using NpgsqlCommand command = _connection.CreateCommand();
+        command.CommandText = statement;
+        using NpgsqlDataReader reader = command.ExecuteReader();
+        List<decimal> values = [];
+
+        while (reader.Read())
+        {
+            values.Add(reader.GetDecimal(0));
+        }
+
+        return values;
+    }
+
     public void Dispose()
     {
         _connection.Dispose();

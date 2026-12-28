@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `substring`, `position` with a start, `trim` / `trimStart` / `trimEnd` of removables of one code point each (literals or parameters), `concatWith`, and `padStart` / `padEnd` to a literal or parameter length up to 1000 run in PostgreSQL. A start below 1 or a negative length fails the statement, for the rows that compute it.
 - `week`, `weekYear`, `dateDiffMonths` and `datetimeDiffMonths` without a zone, and `timeFromParts`, run in PostgreSQL: every date and time function without a time zone now does.
 - `truncate`, `round` of an integer and `round` of a decimal half to even with `digits` computed by a row, and `truncate` and `round` of an integer with `digits` below the largest power of ten a value has (`-29` for a decimal, `-19` for `truncate` of an integer), run in PostgreSQL.
-- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 124 are still refused and run in memory, where 148 were.
+- `variancePopulation`, `varianceSample`, `covariancePopulation`, `covarianceSample`, `regressionSlope`, `regressionIntercept` and `regressionRSquared` run in PostgreSQL, over a group, over all rows and over a window: exact sums and one quotient of them rounded once to the specification's 28 digits. A query that computes one of values made with `divide` or `average` still runs in memory, as do `standardDeviation...`, `correlation`, `median`, the percentiles and `mode`.
+- Of the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, 120 are still refused and run in memory, where 148 were.
 
 ### Fixed
 
