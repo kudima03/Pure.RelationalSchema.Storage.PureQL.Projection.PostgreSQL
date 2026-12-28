@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq.Expressions;
 using Linq.Expressions.Translation.PostgreSql;
 
@@ -106,54 +105,6 @@ internal sealed class OrderStatistic
             ? OneValue.Of(rows, selector)
             : null;
     }
-
-    // The values, each date and datetime of them checked to be in the years 0001 to
-    // 9999: PostgreSQL's go beyond, where the addition of the specification fails, and
-    // a statistic of others would hide that one of them did.
-    public static Expression InCalendar(Expression values)
-    {
-        Type element = values
-            .Type.GetInterfaces()
-            .Append(values.Type)
-            .Select(type => type.IsGenericType ? type : null)
-            .First(type => type?.GetGenericTypeDefinition() == typeof(IEnumerable<>))!
-            .GetGenericArguments()[0];
-        LambdaExpression? within = Within(element);
-
-        return within is null ? values : Call(nameof(Enumerable.Select), values, within);
-    }
-
-    // The check of one date or datetime, null for a value of another type.
-    public static LambdaExpression? Within(Type type)
-    {
-        return type == typeof(DateOnly?) ? Day
-            : type == typeof(DateTime?) ? Moment
-            : null;
-    }
-
-    private static Expression<Func<DateOnly?, DateOnly?>> Day { get; } =
-        value =>
-            value == null || (value.Value.Year >= 1 && value.Value.Year <= 9999)
-                ? value
-                : value.Value.AddDays(
-                    int.Parse(
-                        Conversions.OutOfRange,
-                        NumberStyles.Integer,
-                        CultureInfo.InvariantCulture
-                    )
-                );
-
-    private static Expression<Func<DateTime?, DateTime?>> Moment { get; } =
-        value =>
-            value == null || (value.Value.Year >= 1 && value.Value.Year <= 9999)
-                ? value
-                : value.Value.AddMonths(
-                    int.Parse(
-                        Conversions.OutOfRange,
-                        NumberStyles.Integer,
-                        CultureInfo.InvariantCulture
-                    )
-                );
 
     private static LambdaExpression? Lambda(Expression argument)
     {

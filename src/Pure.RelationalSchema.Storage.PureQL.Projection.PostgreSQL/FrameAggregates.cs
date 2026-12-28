@@ -319,7 +319,7 @@ internal sealed class FrameAggregates(
             return sort;
         }
 
-        Expression key = WindowPlan.InCalendar(Shape.Of(sort.Key, row));
+        Expression key = Shape.Of(sort.Key, row);
 
         return sort with
         {
@@ -342,7 +342,7 @@ internal sealed class FrameAggregates(
     // The value of a row an aggregate counts, or null for a row it does not.
     private static Expression Counted(Values values)
     {
-        Expression read = WindowPlan.InCalendar(values.Value);
+        Expression read = values.Value;
         Expression value = WindowPlan.IsNullable(read.Type)
             ? read
             : Expression.Convert(read, typeof(Nullable<>).MakeGenericType(read.Type));

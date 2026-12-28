@@ -6,10 +6,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // (Rewriter), its aggregates written so that PostgreSQL evaluates only what
 // the specification evaluates, or refused (Aggregates), its statistics as
 // quotients of exact sums (Statistics), the months between two instants in a
-// time zone counted (LocalMonths), the cells it reads as decimals rounded as
-// the interpreter reads them (Cells), and handed to the origin's provider,
-// which runs it or refuses it with NotSupportedException, as it would the tree
-// as it was.
+// time zone counted (LocalMonths), what may fail kept from the rows it is not
+// evaluated for (Fences), the cells it reads as decimals rounded as the
+// interpreter reads them (Cells), and handed to the origin's provider, which runs
+// it or refuses it with NotSupportedException, as it would the tree as it was.
 internal sealed class RewritingProvider(IQueryProvider origin) : IQueryProvider
 {
     private readonly IQueryProvider _origin = origin;
@@ -37,8 +37,14 @@ internal sealed class RewritingProvider(IQueryProvider origin) : IQueryProvider
     private static Expression Rewritten(Expression expression)
     {
         return Cells.Rounded(
-            LocalMonths.Rewritten(
-                Statistics.Rewritten(Aggregates.Evaluated(Rewriter.Rewritten(expression)))
+            Fences.Placed(
+                LocalMonths.Rewritten(
+                    Statistics.Rewritten(
+                        GroupCalendar.Deferred(
+                            Aggregates.Evaluated(Rewriter.Rewritten(expression))
+                        )
+                    )
+                )
             )
         );
     }

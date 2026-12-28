@@ -316,6 +316,24 @@ internal sealed class WindowRows
         );
     }
 
+    // The query's rows of a condition, read from the rows held.
+    public Expression Where(LambdaExpression condition)
+    {
+        ParameterExpression held = Expression.Parameter(Element, "held");
+
+        return Expression.Call(
+            SelectMethod.MakeGenericMethod(Element, _row),
+            Expression.Call(
+                typeof(Queryable),
+                nameof(Queryable.Where),
+                [Element],
+                _rows,
+                Expression.Quote(new Rebased(_row, Element, _read).Visit(condition))
+            ),
+            Expression.Quote(Expression.Lambda(_read(held), held))
+        );
+    }
+
     // The rows a window passes on, each a value of the query's row, of the
     // functions of the window and of the values held.
     public Expression Passed(Window window, ParameterExpression row, Expression value)

@@ -16,6 +16,25 @@ internal static class Shape
         return Of(shape, [value]);
     }
 
+    public static Expression Of<TFirst, TSecond, TResult>(
+        Expression<Func<TFirst, TSecond, TResult>> shape,
+        Expression first,
+        Expression second
+    )
+    {
+        return Of(shape, [first, second]);
+    }
+
+    public static Expression Of<TFirst, TSecond, TThird, TResult>(
+        Expression<Func<TFirst, TSecond, TThird, TResult>> shape,
+        Expression first,
+        Expression second,
+        Expression third
+    )
+    {
+        return Of(shape, [first, second, third]);
+    }
+
     public static Expression Of(LambdaExpression shape, params Expression[] values)
     {
         return new Substitution(shape.Parameters, values).Visit(shape.Body);
