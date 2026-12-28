@@ -39,6 +39,9 @@ internal sealed class Decimals : ExpressionVisitor
 
     private readonly Dictionary<Expression, Digits> _grades = [];
 
+    // The texts written so far, and how often each repeats what it reads.
+    private readonly Dictionary<Expression, int> _written = [];
+
     // The roundings written otherwise than the interpreter wrote them, each with
     // the rounding it was, which a text computes.
     private readonly Dictionary<Expression, Expression> _roundings = [];
@@ -152,7 +155,9 @@ internal sealed class Decimals : ExpressionVisitor
 
         if (Computed(call.Arguments[0]) is { Copies: <= MaxCopies } operand)
         {
-            return Text(operand.Value);
+            Expression text = Text(operand.Value);
+            _written[text] = operand.Copies;
+            return text;
         }
 
         _aggregates.RemoveRange(read, _aggregates.Count - read);
@@ -288,7 +293,7 @@ internal sealed class Decimals : ExpressionVisitor
         return digits == Digits.Other ? null
             : digits == Digits.Exact ? Rounded(new Computation(Required(value), 1))
             : _origins.Of(value).Any(IsCell) ? Cell(value)
-            : new Computation(Required(value), 1);
+            : new Computation(Required(value), Math.Max(1, Repeated.In(value, _written)));
     }
 
     // A cell as the interpreter reads it: a double precision column may hold more
@@ -361,20 +366,14 @@ internal sealed class Decimals : ExpressionVisitor
             return null;
         }
 
-        Expression given =
-            selector.Body.Type == typeof(decimal?)
-                ? selector.Body
-                : Expression.Convert(selector.Body, typeof(decimal?));
         Expression missing = Expression.Constant(null, typeof(decimal?));
+        Expression? isMissing = IsMissing(selector.Body);
+        Expression given = Expression.Convert(term.Value, typeof(decimal?));
         Expression sum = Aggregate(
             aggregate,
             nameof(Queryable.Sum),
             selector,
-            Expression.Condition(
-                Expression.Equal(given, missing),
-                missing,
-                Expression.Convert(term.Value, typeof(decimal?))
-            )
+            isMissing is null ? given : Expression.Condition(isMissing, missing, given)
         );
         Computation exact = new(Required(sum), term.Copies);
         _aggregates.Add(sum);
@@ -389,7 +388,7 @@ internal sealed class Decimals : ExpressionVisitor
                 aggregate,
                 nameof(Queryable.LongCount),
                 selector,
-                Expression.NotEqual(given, missing)
+                isMissing is null ? Expression.Constant(true) : Expression.Not(isMissing)
             ),
             typeof(long?)
         );
@@ -399,6 +398,20 @@ internal sealed class Decimals : ExpressionVisitor
             exact,
             new Computation(Expression.Convert(Required(count), typeof(decimal)), 1)
         );
+    }
+
+    // Whether a term is null, or null of one that cannot be: a lifted operation
+    // is where its check says.
+    private static Expression? IsMissing(Expression term)
+    {
+        return Nullable.GetUnderlyingType(term.Type) is null ? null
+            : term is ConditionalExpression operation
+            && operation.IfFalse
+                is UnaryExpression { NodeType: ExpressionType.Convert } value
+            && value.Operand.Type == typeof(decimal)
+            && Aggregates.IsLifted(operation)
+                ? operation.Test
+            : Expression.Equal(term, Expression.Constant(null, term.Type));
     }
 
     // Another aggregate of the same rows.
@@ -695,6 +708,38 @@ internal sealed class Decimals : ExpressionVisitor
             return node is not null && parts.TryGetValue(node, out Expression? part)
                 ? Visit(part)
                 : base.Visit(node);
+        }
+    }
+
+    // How often a value repeats what the texts of decimals inside it read:
+    // asDecimal reads its text again for every rule of the spelling of a decimal
+    // (Spelling.Decimal), and to cast it.
+    private sealed class Repeated(IReadOnlyDictionary<Expression, int> written)
+        : ExpressionVisitor
+    {
+        private const int Spelled = 20;
+
+        private int _copies;
+
+        public static int In(
+            Expression value,
+            IReadOnlyDictionary<Expression, int> written
+        )
+        {
+            Repeated repeated = new(written);
+            _ = repeated.Visit(value);
+            return repeated._copies;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is not null && written.TryGetValue(node, out int copies))
+            {
+                _copies = Math.Min(MaxCopies + 1, _copies + (Spelled * copies));
+                return node;
+            }
+
+            return base.Visit(node);
         }
     }
 }

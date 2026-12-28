@@ -1,3 +1,4 @@
+using Pure.RelationalSchema.Storage.Abstractions;
 using PureQL.CSharp.Model;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
@@ -13,7 +14,12 @@ internal static class Translation
         PureQLQuery query
     )
     {
-        return Ran(database, query, QueryExecution.Translated);
+        return Ran(
+            database.Rewriting,
+            PostgreSqlDatabase.InMemory,
+            query,
+            QueryExecution.Translated
+        );
     }
 
     public static IReadOnlyList<string> Refused(
@@ -21,7 +27,38 @@ internal static class Translation
         PureQLQuery query
     )
     {
-        return Ran(database, query, QueryExecution.InMemory);
+        return Ran(
+            database.Rewriting,
+            PostgreSqlDatabase.InMemory,
+            query,
+            QueryExecution.InMemory
+        );
+    }
+
+    public static IReadOnlyList<string> Translated(
+        ConversionDatabase database,
+        PureQLQuery query
+    )
+    {
+        return Ran(
+            database.Rewriting,
+            ConversionDatabase.InMemory,
+            query,
+            QueryExecution.Translated
+        );
+    }
+
+    public static IReadOnlyList<string> Refused(
+        ConversionDatabase database,
+        PureQLQuery query
+    )
+    {
+        return Ran(
+            database.Rewriting,
+            ConversionDatabase.InMemory,
+            query,
+            QueryExecution.InMemory
+        );
     }
 
     // The query fails in both, as the specification fails it.
@@ -36,18 +73,16 @@ internal static class Translation
     }
 
     private static IReadOnlyList<string> Ran(
-        PostgreSqlDatabase database,
+        IReadOnlyList<IStoredSchemaDataSet> stored,
+        IReadOnlyList<IStoredSchemaDataSet> inMemory,
         PureQLQuery query,
         QueryExecution execution
     )
     {
-        PureQLProjection actual = new(database.Rewriting, query);
+        PureQLProjection actual = new(stored, query);
         IReadOnlyList<string> result = ResultText.Of(actual, true);
 
-        Assert.Equal(
-            ResultText.Of(new PureQLProjection(PostgreSqlDatabase.InMemory, query), true),
-            result
-        );
+        Assert.Equal(ResultText.Of(new PureQLProjection(inMemory, query), true), result);
         Assert.Equal(execution, actual.Execution);
 
         if (execution == QueryExecution.InMemory)
