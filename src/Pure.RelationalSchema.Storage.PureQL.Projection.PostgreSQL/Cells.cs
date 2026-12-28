@@ -1,0 +1,114 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using Pure.Primitives.Abstractions.String;
+using Pure.RelationalSchema.Abstractions.Column;
+using Pure.RelationalSchema.Storage.Abstractions;
+
+namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
+
+// The decimals read from stored cells. A cell of double precision (or real) may
+// have more than the 28 decimal places of a decimal, which decimal.Parse rounds
+// half to even as the interpreter reads the cell; PostgreSQL reads all of them. It
+// has at most 17 digits, so only one closer to 0 than 10^-12 may: such a cell is
+// rounded, and any other is read as it is, after a comparison of the double.
+//
+// The text of a cell is the shortest that reads back as its double, in .NET and in
+// PostgreSQL. The provider writes it with the exponents .NET writes, which changes
+// no number: a cell of double precision is read from PostgreSQL's own text of it,
+// where a NULL is still no number (the empty text), as in memory.
+//
+// The last to visit a tree: what tells a cell by its shape (Fallible) has then
+// read it.
+internal sealed class Cells : ExpressionVisitor
+{
+    // The last decimal place of a decimal.
+    private const decimal Unit = 0.0000000000000000000000000001m;
+
+    // The most a cell of more than 28 decimal places is.
+    private const double Smallest = 1e-12;
+
+    private static readonly MethodInfo Number = typeof(double).GetMethod(
+        nameof(double.Parse),
+        [typeof(string), typeof(NumberStyles), typeof(IFormatProvider)]
+    )!;
+
+    private Cells() { }
+
+    public static Expression Rounded(Expression tree)
+    {
+        return new Cells().Visit(tree);
+    }
+
+    protected override Expression VisitMethodCall(MethodCallExpression node)
+    {
+        if (!IsCell(node, out string? type))
+        {
+            return base.VisitMethodCall(node);
+        }
+
+        Expression number = Expression.Call(Number, node.Arguments);
+        Expression value =
+            type == "double"
+                ? Shape.Of(
+                    (double cell) =>
+                        decimal.Parse(
+                            cell.ToString() ?? "",
+                            NumberStyles.Float,
+                            CultureInfo.InvariantCulture
+                        ),
+                    number
+                )
+                : node;
+
+        return Expression.Condition(
+            Shape.Of((double cell) => cell != 0 && Math.Abs(cell) < Smallest, number),
+            HalfToEven(value),
+            value
+        );
+    }
+
+    // ROUND rounds half away from zero, so the cell is moved first towards its
+    // even neighbour, by less than any other cell is away from a midpoint: by a
+    // part of its distance from the odd number of units of the 28th place it
+    // stands next to.
+    private static Expression HalfToEven(Expression value)
+    {
+        return Shape.Of(
+            (decimal cell) =>
+                Math.Round(
+                    cell
+                        + (
+                            ((((cell % (2m * Unit)) + (2m * Unit)) % (2m * Unit)) - Unit)
+                            * Unit
+                        ),
+                    Numbers.Places,
+                    MidpointRounding.AwayFromZero
+                ),
+            value
+        );
+    }
+
+    // decimal.Parse(row.Cells[column].Value.TextValue, styles, culture) of a column
+    // of double precision or real.
+    private static bool IsCell(
+        MethodCallExpression call,
+        [NotNullWhen(true)] out string? type
+    )
+    {
+        type =
+            call.Method.DeclaringType == typeof(decimal)
+            && call.Method.Name == nameof(decimal.Parse)
+            && call.Arguments.Count == 3
+            && call.Arguments[0]
+                is MemberExpression { Member.Name: nameof(IString.TextValue) } text
+            && text.Expression
+                is MemberExpression { Expression: MethodCallExpression cell }
+            && cell.Method.DeclaringType == typeof(IReadOnlyDictionary<IColumn, ICell>)
+            && cell.Arguments[0] is ConstantExpression { Value: IColumn column }
+                ? column.Type.Name.TextValue
+                : null;
+        return type is "double" or "float";
+    }
+}

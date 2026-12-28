@@ -47,7 +47,7 @@ internal sealed class Rewriter : ExpressionVisitor
 
     public static Expression Rewritten(Expression tree)
     {
-        return new Rewriter().Visit(Decimals.Written(tree))!;
+        return new Rewriter().Visit(Decimals.Exactly(tree))!;
     }
 
     public override Expression? Visit(Expression? node)
@@ -74,7 +74,7 @@ internal sealed class Rewriter : ExpressionVisitor
 
     private Expression Origin(RewritingTable table)
     {
-        return Visit(Decimals.Written(table.Origin.Expression))!;
+        return Visit(Decimals.Exactly(table.Origin.Expression))!;
     }
 
     // A table LINQ captured in a lambda is a field of the closure: the

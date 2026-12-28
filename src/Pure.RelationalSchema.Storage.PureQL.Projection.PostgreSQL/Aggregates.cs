@@ -196,17 +196,16 @@ internal sealed class Aggregates : ExpressionVisitor
     {
         throw new NotSupportedException(
             "PostgreSQL computes an aggregate, and the selector of first and last, "
-                + "for every group or row, also where the query does not read it, "
-                + $"and decimals of more than 28 digits: {value}."
+                + $"for every group or row, also where the query does not read it: {value}."
         );
     }
 
-    public static MethodCallExpression Marked(Expression node)
+    private static MethodCallExpression Marked(Expression node)
     {
         return Expression.Call(KeptMethod.MakeGenericMethod(node.Type), node);
     }
 
-    public static bool IsKept(MethodCallExpression node)
+    private static bool IsKept(MethodCallExpression node)
     {
         return node.Method.IsGenericMethod
             && node.Method.GetGenericMethodDefinition() == KeptMethod;

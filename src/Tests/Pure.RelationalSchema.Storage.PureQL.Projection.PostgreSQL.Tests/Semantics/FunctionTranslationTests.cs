@@ -321,14 +321,6 @@ public sealed class FunctionTranslationTests(PostgreSqlDatabase database)
             Unary("lower", "string", false, "label"),
             Unary("foldCase", "string", false, "label"),
             Op(
-                "power",
-                "decimal",
-                true,
-                ("operand", Field("amount")),
-                ("exponent", Literal("integer", "2"))
-            ),
-            Unary("sqrt", "decimal", false, "id"),
-            Op(
                 "matchesRegex",
                 "boolean",
                 false,

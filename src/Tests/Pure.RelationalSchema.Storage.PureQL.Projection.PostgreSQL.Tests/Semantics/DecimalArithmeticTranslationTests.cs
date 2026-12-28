@@ -21,10 +21,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     private readonly PostgreSqlDatabase _database = database;
 
     // 10^-28 · 0.1 rounds to 0: every row is kept.
-    [Fact(
-        Skip = "Decimal sums, differences and products are PostgreSQL's "
-            + "unrounded numeric, not rounded to 28 digits. Issue #19"
-    )]
+    [Fact]
     public void ProductRoundedToZeroIsZeroInAFilter()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -42,10 +39,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // 10^-28 · 0.1 + 10^-28 · 0.1 is 0 + 0 in the specification.
-    [Fact(
-        Skip = "Decimal sums, differences and products are PostgreSQL's "
-            + "unrounded numeric, not rounded to 28 digits. Issue #19"
-    )]
+    [Fact]
     public void ProductRoundedToZeroIsNotAboveZeroInAFilter()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -81,10 +75,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // id + 10^-28 has 29 digits and rounds to id: every row is kept.
-    [Fact(
-        Skip = "Decimal sums, differences and products are PostgreSQL's "
-            + "unrounded numeric, not rounded to 28 digits. Issue #19"
-    )]
+    [Fact]
     public void SumRoundedToTheIntegerEqualsTheIntegerInAFilter()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -116,10 +107,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // id + 10^-28 read back is id, as the specification rounds it.
-    [Fact(
-        Skip = "Decimal sums, differences and products are PostgreSQL's "
-            + "unrounded numeric, not rounded to 28 digits. Issue #19"
-    )]
+    [Fact]
     public void SumRoundedToTheIntegerIsReadAsTheInteger()
     {
         _ = Translation.Translated(
@@ -129,10 +117,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // id - 10^-28 has 29 digits from id 2 and rounds to id, as read back.
-    [Fact(
-        Skip = "Decimal sums, differences and products are PostgreSQL's "
-            + "unrounded numeric, not rounded to 28 digits. Issue #19"
-    )]
+    [Fact]
     public void DifferenceRoundedToTheIntegerIsReadAsTheInteger()
     {
         _ = Translation.Translated(
@@ -152,10 +137,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // (10^28 - 1) · id is 10^28 or more for every id from 2: the query fails.
-    [Fact(
-        Skip = "A decimal product of magnitude 10^28 or more is PostgreSQL's numeric, "
-            + "no error. Issue #19"
-    )]
+    [Fact]
     public void ProductOfMagnitude10To28FailsInAFilter()
     {
         Translation.Fails(
@@ -189,9 +171,8 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // 4 · 1 / 3 is 1.333333333333333333333333333, 28 digits: every row is
-    // kept. The translator rounds a quotient to the places of a System.Decimal,
-    // 1.3333333333333333333333333333.
-    [Fact(Skip = SkipQuotient)]
+    // kept.
+    [Fact]
     public void QuotientRoundedTo28DigitsIsEqualInAFilter()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -209,24 +190,17 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
     }
 
     // 17 / 11 is 1.545454545454545454545454545|4545...: rounded once, its last
-    // digit is 5. The translator rounds it to 28 places, ...5455, and the
-    // interpreter that to 28 digits as it reads it, ...546: also a selected
-    // quotient can differ in its last digit (README, Known gaps). Issue #19.
+    // digit is 5, where 28 decimal places and then 28 digits round it to 6.
     [Fact]
-    public void SelectedQuotientIsRoundedTwice()
+    public void SelectedQuotientIsRoundedOnce()
     {
-        PureQLQuery query = Valued(Arithmetic("divide", Row("17"), Dec("11")));
-        PureQLProjection translated = new(_database.Rewriting, query);
+        IReadOnlyList<string> rows = Translation.Translated(
+            _database,
+            Valued(Arithmetic("divide", Row("17"), Dec("11")))
+        );
 
         Assert.All(
-            ResultText.Of(translated, true).Skip(1),
-            row => Assert.EndsWith("1.545454545454545454545454546", row)
-        );
-        Assert.Equal(QueryExecution.Translated, translated.Execution);
-        Assert.All(
-            ResultText
-                .Of(new PureQLProjection(PostgreSqlDatabase.InMemory, query), true)
-                .Skip(1),
+            rows.Skip(1),
             row => Assert.EndsWith("1.545454545454545454545454545", row)
         );
     }
@@ -244,7 +218,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
 
     // The sum over ids 1 to 5 of 10^-28 for id 1 and 1 otherwise is 4 + 10^-28,
     // 29 digits, rounded once to 4: the group is kept.
-    [Fact(Skip = SkipTotals)]
+    [Fact]
     public void SumRoundedTo28DigitsIsEqualInHaving()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -257,7 +231,7 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
 
     // The average over ids 1 to 3 of 2 for id 1 and 1 otherwise is 4 / 3,
     // rounded once to 28 digits: the group is kept.
-    [Fact(Skip = SkipTotals)]
+    [Fact]
     public void AverageRoundedTo28DigitsIsEqualInHaving()
     {
         IReadOnlyList<string> rows = Translation.Translated(
@@ -268,13 +242,99 @@ public sealed class DecimalArithmeticTranslationTests(PostgreSqlDatabase databas
         _ = Assert.Single(rows.Skip(1));
     }
 
-    private const string SkipQuotient =
-        "A decimal quotient is rounded to the places of a System.Decimal, 29 digits "
-        + "below 7.9 x 10^k, not to 28. Issue #19";
+    // 10^-28 + 10 has 30 digits, and 10^-28 · 0.1 none a decimal holds: each is
+    // rounded in the statement, and read.
+    [Fact]
+    public void ArithmeticOverLongDecimalsIsRead()
+    {
+        IReadOnlyList<string> sum = Translation.Translated(
+            _database,
+            Valued(Arithmetic("add", Row(Smallest), Dec("10")))
+        );
+        IReadOnlyList<string> product = Translation.Translated(
+            _database,
+            Valued(Arithmetic("multiply", Row(Smallest), Dec("0.1")))
+        );
 
-    private const string SkipTotals =
-        "Decimal sums are PostgreSQL's unrounded numeric, and averages are rounded "
-        + "to the places of a System.Decimal, not to 28 digits. Issue #19";
+        Assert.All(
+            sum.Skip(1),
+            row => Assert.EndsWith(" 10", row, StringComparison.Ordinal)
+        );
+        Assert.All(
+            product.Skip(1),
+            row => Assert.EndsWith(" 0", row, StringComparison.Ordinal)
+        );
+    }
+
+    // Each step is rounded before the next one reads it.
+    [Theory]
+    [InlineData("add", "0.4999999999999999999999999999")]
+    [InlineData("subtract", "0.0000000000000000000000000005")]
+    [InlineData("multiply", "1.000000000000000000000000005")]
+    [InlineData("divide", "0.9999999999999999999999999999")]
+    [InlineData("divide", "3")]
+    [InlineData("divide", "8")]
+    public void ChainedOperationsAreRoundedAtEveryStep(string name, string right)
+    {
+        foreach (
+            string left in new[] { "17.05", "0.7", "-999999999999999999999999999.5" }
+        )
+        {
+            string once = Arithmetic(name, Row(left), Row(right));
+
+            _ = Translation.Translated(
+                _database,
+                Valued(Arithmetic(name, once, Row(right)))
+            );
+            _ = Translation.Translated(
+                _database,
+                Valued(Arithmetic("subtract", once, Row(left)))
+            );
+            _ = Translation.Translated(
+                _database,
+                Filtered(Compare("equal", once, Arithmetic(name, once, Row("1"))))
+            );
+        }
+    }
+
+    // 10^28 - 1 + 0.4999... rounds to the largest decimal, with 0.5 to 10^28.
+    [Theory]
+    [InlineData("add", Largest, "0.4999999999999999999999999999", false)]
+    [InlineData("add", Largest, "0.5", true)]
+    [InlineData("subtract", "-" + Largest, "0.5", true)]
+    [InlineData("multiply", "100000000000000", "100000000000000", true)]
+    [InlineData("multiply", "100000000000000", "99999999999999", false)]
+    [InlineData("divide", "1", Smallest, true)]
+    [InlineData("divide", "9", "0.000000000000000000000000001", false)]
+    [InlineData("divide", Largest, "0.9999999999999999999999999999", true)]
+    [InlineData("divide", "1", "0", true)]
+    public void ResultNextToTheLimitIsAValueAndOneAtItFails(
+        string name,
+        string left,
+        string right,
+        bool fails
+    )
+    {
+        string result = Arithmetic(name, Row(left), Row(right));
+
+        foreach (
+            PureQLQuery query in new[]
+            {
+                Valued(result),
+                Filtered(Compare("notEqual", result, Dec("7"))),
+            }
+        )
+        {
+            if (fails)
+            {
+                Translation.Fails(_database, query);
+            }
+            else
+            {
+                _ = Translation.Translated(_database, query);
+            }
+        }
+    }
 
     // The groups of the ids below the bound and of the others whose aggregate
     // equals the value: the aggregate of 10^-28 for id 1 and 1 otherwise for

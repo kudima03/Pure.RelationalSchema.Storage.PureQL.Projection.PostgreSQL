@@ -14,11 +14,9 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // window.Has(shift) ? operand(window.At(shift)) : default(window.Row), LAG or
 // LEAD of the operand by the offset with the default (window.Has(shift)
 // alone, of a boolean that is always true, that of true), PercentRank and
-// CumulativeDistribution exact ratios over the whole partition. Average is
-// the exact quotient of the sum and the count of the values that are not null
-// (Means), as AVG of numeric keeps about 20 significant digits; one of
-// quotients, whose digits PostgreSQL cuts elsewhere, is not (Rounded). first and
-// last, the first of the frame's rows in an order of their own, are
+// CumulativeDistribution exact ratios over the whole partition. An average of
+// decimals is one already, of the sum and the number of its values (Decimals).
+// first and last, the first of the frame's rows in an order of their own, are
 // FIRST_VALUE and LAST_VALUE: over the frame, for the order of the window or
 // its first keys, or the reverse of them; over the whole partition, for any
 // order, in a window of that order. Anything PostgreSQL would compute
@@ -39,9 +37,6 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // it is rounded, is computed for every row by the specification as well.
 internal sealed class WindowFunctions : ExpressionVisitor
 {
-    // The rows the window is over.
-    private readonly Expression _rows;
-
     private readonly ParameterExpression _origin;
 
     private readonly ParameterExpression _row;
@@ -65,11 +60,9 @@ internal sealed class WindowFunctions : ExpressionVisitor
         ParameterExpression origin,
         ParameterExpression row,
         Window over,
-        bool partition,
-        Expression rows
+        bool partition
     )
     {
-        _rows = rows;
         _origin = origin;
         _row = row;
         _over = over;
@@ -87,17 +80,10 @@ internal sealed class WindowFunctions : ExpressionVisitor
         ParameterExpression row,
         Window over,
         bool partition,
-        Expression rows,
         out IReadOnlyList<Window> sorted
     )
     {
-        WindowFunctions functions = new(
-            selector.Parameters[0],
-            row,
-            over,
-            partition,
-            rows
-        );
+        WindowFunctions functions = new(selector.Parameters[0], row, over, partition);
         Expression body = functions.Visit(selector.Body);
         sorted = functions._sorted;
         return functions._kept ? null : body;
@@ -176,12 +162,13 @@ internal sealed class WindowFunctions : ExpressionVisitor
 
     private Expression Function(MethodCallExpression node)
     {
+        // An average Decimals has not divided exactly is one of doubles.
         if (
             node.Method.DeclaringType == typeof(Enumerable)
             && node.Method.Name == nameof(Enumerable.Average)
         )
         {
-            return Average(node);
+            return Kept(node);
         }
 
         if (First(node) is Expression value)
@@ -221,40 +208,6 @@ internal sealed class WindowFunctions : ExpressionVisitor
                 ),
                 typeof(long)
             );
-    }
-
-    // average(selector): the sum of the values over the number of those that
-    // are not null, null for none.
-    private Expression Average(MethodCallExpression node)
-    {
-        if (
-            node.Type != typeof(decimal?)
-            || node.Arguments is not [Expression source, LambdaExpression selector]
-            || Rounded.In(selector.Body, _rows)
-        )
-        {
-            return Kept(node);
-        }
-
-        Expression rows = Visit(source);
-        LambdaExpression value = (LambdaExpression)Visit(selector);
-
-        return Means.Of(
-            Sum(rows, value),
-            Expression.Call(
-                typeof(Enumerable),
-                nameof(Enumerable.LongCount),
-                [_row.Type],
-                rows,
-                Expression.Lambda(
-                    Expression.NotEqual(
-                        value.Body,
-                        Expression.Constant(null, value.ReturnType)
-                    ),
-                    value.Parameters
-                )
-            )
-        );
     }
 
     // first and last, rows.OrderBy(...).Select(value).FirstOrDefault(), of
@@ -461,43 +414,16 @@ internal sealed class WindowFunctions : ExpressionVisitor
         );
     }
 
-    // part / whole, two integers, exactly as the specification divides them:
-    // 0 for no whole (percentRank in a partition of one row), otherwise
-    // rounded half away from zero to 28 places, which a value from 0 to 1
-    // has, in exact integer arithmetic: floor((2 x part x 10^28 + whole) /
-    // (2 x whole)) / 10^28, the floor taken as the dividend less its
-    // remainder, which numeric computes exactly, and a multiple divides
-    // exactly; TRUNC keeps no places of that whole number, which numeric
-    // division may write, so that the result has 28 and a decimal holds it.
+    // part / whole, two integers, as the specification divides them: 0 for no
+    // whole (percentRank in a partition of one row).
     private static Expression Ratio(Expression part, Expression whole)
     {
-        Expression dividend = Expression.Add(
-            Expression.Multiply(
-                Expression.Convert(part, typeof(decimal)),
-                Expression.Constant(20_000_000_000_000_000_000_000_000_000m)
-            ),
-            Expression.Convert(whole, typeof(decimal))
-        );
-        Expression divisor = Expression.Multiply(
-            Expression.Convert(whole, typeof(decimal)),
-            Expression.Constant(2m)
-        );
-
         return Expression.Condition(
             Expression.Equal(whole, Expression.Constant(0L)),
             Expression.Constant(0m),
-            Expression.Multiply(
-                Expression.Call(
-                    typeof(Math).GetMethod(nameof(Math.Truncate), [typeof(decimal)])!,
-                    Expression.Divide(
-                        Expression.Subtract(
-                            dividend,
-                            Expression.Modulo(dividend, divisor)
-                        ),
-                        divisor
-                    )
-                ),
-                Expression.Constant(0.0000000000000000000000000001m)
+            Decimals.Divide(
+                Expression.Convert(part, typeof(decimal)),
+                Expression.Convert(whole, typeof(decimal))
             )
         );
     }

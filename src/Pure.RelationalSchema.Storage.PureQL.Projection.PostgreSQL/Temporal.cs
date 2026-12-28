@@ -97,7 +97,7 @@ internal static class Temporal
                 [typeof(decimal), typeof(int), typeof(MidpointRounding)]
             )!,
             second,
-            Numbers.Fixed(6),
+            Expression.Constant(6),
             Expression.Constant(MidpointRounding.AwayFromZero)
         );
         Expression minute = Expression.Condition(

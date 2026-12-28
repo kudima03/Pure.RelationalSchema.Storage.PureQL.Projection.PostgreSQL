@@ -24,7 +24,9 @@ internal static class Closed
     // nullable that is null, as the interpreter reads a null query parameter
     // under a null check of its own, or an operation of the specification
     // (modulo(1, 0), asInteger("x")), which is an error only where a row
-    // evaluates it. What takes the value then stays as it is.
+    // evaluates it. What takes the value then stays as it is. Nor has one that
+    // holds a query (the count of all rows): its value is that of the statement
+    // which reads it, not of one sent before.
     public static bool TryValue<T>(
         Expression expression,
         [NotNullWhen(true)] out T? value
@@ -32,7 +34,7 @@ internal static class Closed
     {
         value = default;
 
-        if (!Is(expression))
+        if (!IsFolded(expression))
         {
             return false;
         }
@@ -122,7 +124,8 @@ internal static class Closed
                     && node.Method.Name != nameof(Queryable.AsQueryable)
                 )
                 || owner == typeof(PostgreSqlWindows)
-                || owner == typeof(PostgreSqlRecursion);
+                || owner == typeof(PostgreSqlRecursion)
+                || owner == typeof(PostgreSqlNumeric);
             return base.VisitMethodCall(node);
         }
     }

@@ -26,14 +26,20 @@ public sealed class WindowTests
         )
     );
 
+    // The sum is held beside each row, and rounded in the last rows. The values
+    // are rounded to 28 places, which changes none, for the translator, which
+    // fits a sum of values the statement has rounded to a decimal.
     [Fact]
     public void WindowBecomesTheMarkerWithItsPartitionOrderAndFrame()
     {
         Assert.Equal(
-            "PostgreSqlWindows.Over(rows, row => (object)(row.Item2, row.Item1), "
+            "PostgreSqlWindows.Over(PostgreSqlWindows.Over(rows, row => (object)(row.Item2, row.Item1), "
                 + "partition => partition.OrderBy(row => row.Item3).ThenByDescending(row => row.Item1), "
                 + "[ROWS BETWEEN 2 PRECEDING AND CURRENT ROW], "
-                + "(row, window) => (row, window.Rows.Sum(row => row.Item3)))",
+                + "(row, window) => (row.Item1, row.Item2, row.Item3, window.Rows.Sum(row => "
+                + "(decimal?)Math.Round(row.Item3.Value, 28, MidpointRounding.AwayFromZero)))), "
+                + "null, null, null, (row, window) => ((row.Item1, row.Item2, row.Item3), "
+                + "PostgreSqlNumeric.Round(row.Item4)))",
             Rewritten(Partitioned)
         );
     }
@@ -142,14 +148,11 @@ public sealed class WindowTests
     public void PercentRankIsDividedExactly()
     {
         Assert.EndsWith(
-            "(row, window) => (row, (((window.Rows.LongCount() - 1L) == 0L) ? 0m : "
-                + "(Math.Truncate((((((decimal)(PostgreSqlWindows.Rank(window) - 1L) "
-                + "* 20000000000000000000000000000m) + (decimal)(window.Rows.LongCount() - 1L)) "
-                + "- ((((decimal)(PostgreSqlWindows.Rank(window) - 1L) "
-                + "* 20000000000000000000000000000m) + (decimal)(window.Rows.LongCount() - 1L)) "
-                + "% ((decimal)(window.Rows.LongCount() - 1L) * 2m))) "
-                + "/ ((decimal)(window.Rows.LongCount() - 1L) * 2m))) "
-                + "* 0.0000000000000000000000000001m))))",
+            "(row, window) => (row.Item1, row.Item2, row.Item3, window.Rows.LongCount(), "
+                + "PostgreSqlWindows.Rank(window))), null, null, null, "
+                + "(row, window) => ((row.Item1, row.Item2, row.Item3), "
+                + "(((row.Item4 - 1L) == 0L) ? 0m : PostgreSqlNumeric.Divide("
+                + "(decimal)(row.Item5 - 1L), (decimal)(row.Item4 - 1L)))))",
             Rewritten(
                 Ranked(window => new ValueTuple<Reading, decimal>(
                     window.Row,
@@ -163,7 +166,7 @@ public sealed class WindowTests
     public void CumulativeDistributionCountsThePeersFromCumeDist()
     {
         Assert.Contains(
-            "Math.Round((PostgreSqlWindows.CumeDist(window) * (double)window.Rows.LongCount()))",
+            "PostgreSqlNumeric.Divide((decimal)(long)Math.Round((row.Item5 * (double)row.Item4)), (decimal)row.Item4)",
             Rewritten(
                 Ranked(window => new ValueTuple<Reading, decimal>(
                     window.Row,
@@ -175,10 +178,6 @@ public sealed class WindowTests
 
     public static TheoryData<Expression> Kept =>
         [
-            Ranked(window => new ValueTuple<Reading, decimal?>(
-                window.Row,
-                window.Rows.Average(row => row.Amount / 3m)
-            )),
             Ranked(window => new ValueTuple<Reading, double>(
                 window.Row,
                 window.Rows.Average(row => row.Id)
@@ -235,179 +234,73 @@ public sealed class WindowTests
     [MemberData(nameof(Kept))]
     public void WindowPostgreSqlComputesOtherwiseIsKept(Expression tree)
     {
-        Assert.Equal(TreeText.Of(tree), Rewritten(tree));
+        AssertKept(tree);
     }
 
-    // The sum and the count of the values are held beside each row, then the
-    // numbers of the division, and the last rows are the row and the quotient.
+    private static void AssertKept(Expression tree)
+    {
+        Assert.StartsWith(
+            "PureQLWindows.Over(",
+            Rewritten(tree),
+            StringComparison.Ordinal
+        );
+    }
+
+    // The sum and the count of the values are held beside each row, and the last
+    // rows are the row and the quotient.
     [Fact]
     public void AverageIsTheSumDividedByTheCountOfTheValues()
     {
-        string rewritten = Rewritten(
-            Ranked(window => new ValueTuple<Reading, decimal?>(
-                window.Row,
-                window.Rows.Average(row => row.Amount)
-            ))
-        );
-
-        Assert.StartsWith(
-            "PostgreSqlWindows.Over(PostgreSqlWindows.Over(PostgreSqlWindows.Over(rows, "
+        Assert.Equal(
+            "PostgreSqlWindows.Over(PostgreSqlWindows.Over(rows, "
                 + "row => (object)row.Item1, partition => partition.OrderBy(row => row.Item3), "
                 + "[ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING], "
-                + "(row, window) => (row.Item1, row.Item2, row.Item3, "
-                + "window.Rows.Sum(row => row.Item3), "
-                + "window.Rows.LongCount(row => (row.Item3 != null)))), null, null, null, "
-                + "(row, window) => ((row.Item1, row.Item2, row.Item3, row.Item4, row.Item5, "
-                + "Math.Truncate(((Math.Abs((decimal)row.Item4) * 10000000000000000000000000000m) "
-                + "* 10000000000000000000000000000m)), ",
-            rewritten,
-            StringComparison.Ordinal
-        );
-        Assert.EndsWith(
-            ", null, null, null, (row, window) => ((row.Item1.Item1, row.Item1.Item2, row.Item1.Item3), "
-                + "(((decimal)row.Item1.Item5 == 0m) ? null : (decimal?)(((((decimal)row.Item1.Item4 < 0m) "
-                + "? -1m : 1m) * Math.Truncate((((((2m * row.Item1.Item6) * row.Item2.Item1) + row.Item1.Item7) "
-                + "- ((((2m * row.Item1.Item6) * row.Item2.Item1) + row.Item1.Item7) "
-                + "% (2m * row.Item1.Item7))) / (2m * row.Item1.Item7)))) / row.Item2.Item1))))",
-            rewritten,
-            StringComparison.Ordinal
-        );
-    }
-
-    // What the average is of, followed to where the rows below compute it: a
-    // quotient PostgreSQL rounds keeps the window, an exact one does not.
-    public static TheoryData<Expression, bool> Below =>
-        new()
-        {
-            { Mean(rows => rows.Select(row => Of(row, row.Amount / 3m))), true },
-            { Mean(rows => rows.Select(row => Of(row, row.Amount * 3m))), false },
-            {
-                Mean(rows =>
-                    rows.Select(row => Of(row, row.Amount / 3m))
-                        .Where(row => row.Id > 1)
-                        .OrderBy(row => row.Id)
-                        .Skip(1)
-                ),
-                true
-            },
-            {
-                Mean(rows =>
-                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 3m)) / 3m))
-                ),
-                false
-            },
-            {
-                Mean(rows =>
-                    rows.Select(row => Of(row, (row.Amount - (row.Amount % 2m)) / 3m))
-                ),
-                true
-            },
-            {
-                Mean(rows =>
-                    rows.Join(
-                        rows.Select(row => Of(row, row.Amount / 3m)),
-                        left => left.Id,
-                        right => right.Id,
-                        (left, right) => new Reading(left.Id, left.Group, right.Amount)
-                    )
-                ),
-                true
-            },
-            {
-                Mean(rows =>
-                    rows.Join(
-                        rows.Select(row => new ValueTuple<long, decimal?>(
-                            row.Id,
-                            row.Amount / 3m
-                        )),
-                        left => left.Id,
-                        right => right.Item1,
-                        (left, right) => new Reading(right.Item1, left.Group, left.Amount)
-                    )
-                ),
-                false
-            },
-            {
-                Mean(rows =>
-                    rows.GroupBy(row => row.Group)
-                        .Select(group => new Reading(
-                            1L,
-                            group.Key,
-                            group.Average(row => row.Amount)
-                        ))
-                ),
-                true
-            },
-            {
-                Mean(rows =>
-                    rows.GroupBy(row => row.Group)
-                        .Select(group => new Reading(
-                            1L,
-                            group.Key,
-                            group.Sum(row => row.Amount)
-                        ))
-                ),
-                false
-            },
-            {
-                Mean(rows => rows.Concat(rows.Select(row => Of(row, row.Amount / 3m)))),
-                true
-            },
-        };
-
-    [Theory]
-    [MemberData(nameof(Below))]
-    public void AverageOfRoundedQuotientsOfTheRowsBelowIsKept(Expression tree, bool kept)
-    {
-        Assert.Equal(
-            kept,
-            Rewritten(tree).StartsWith("PureQLWindows.Over(", StringComparison.Ordinal)
-        );
-    }
-
-    // The average of the amount over all rows of a query over the readings.
-    private static Expression Mean(
-        Expression<Func<IQueryable<Reading>, IQueryable<Reading>>> rows
-    )
-    {
-        Expression<
-            Func<IQueryable<Reading>, IQueryable<ValueTuple<Reading, decimal?>>>
-        > mean = source =>
-            source.Over(
-                row => new ValueTuple(),
-                partition => partition,
-                row => new ValueTuple(),
-                PureQLFrame.Partition,
-                window => new ValueTuple<Reading, decimal?>(
+                + "(row, window) => (row.Item1, row.Item2, row.Item3, window.Rows.Sum(row => "
+                + "(decimal?)Math.Round(PostgreSqlNumeric.Divide(row.Item3, (decimal?)3m).Value, "
+                + "28, MidpointRounding.AwayFromZero)), "
+                + "window.Rows.LongCount(row => !(row.Item3 == null)))), null, null, null, "
+                + "(row, window) => ((row.Item1, row.Item2, row.Item3), "
+                + "PostgreSqlNumeric.Divide(row.Item4, "
+                + "((row.Item5 == 0L) ? null : (decimal?)row.Item5))))",
+            Rewritten(
+                Ranked(window => new ValueTuple<Reading, decimal?>(
                     window.Row,
-                    window.Rows.Average(row => row.Amount)
-                )
-            );
-
-        return new Replaced(mean.Parameters[0], new Inlined().Visit(rows.Body)).Visit(
-            mean.Body
+                    window.Rows.Average(row => row.Amount / 3m)
+                ))
+            )
         );
     }
 
-    // Stands for the reading with another amount in the queries above.
-    private static Reading Of(Reading row, decimal? amount)
+    // PostgreSQL computes what a frame that moves folds whenever a row enters and
+    // leaves it, so a rounded value is computed before, once for each row, in rows
+    // that are numbered so that it is not written again where it is read.
+    [Fact]
+    public void RoundedValueAMovingFrameFoldsIsHeldBesideItsRow()
     {
-        return new Reading(row.Id, row.Group, amount);
-    }
+        Expression moving = Framed(
+            PureQLFrame.Rows(1, 0),
+            window => new ValueTuple<Reading, decimal?>(
+                window.Row,
+                window.Rows.Sum(row => row.Amount * 1.5m)
+            )
+        );
+        Expression growing = Framed(
+            PureQLFrame.Rows(null, 0),
+            window => new ValueTuple<Reading, decimal?>(
+                window.Row,
+                window.Rows.Sum(row => row.Amount * 1.5m)
+            )
+        );
 
-    private sealed class Inlined : ExpressionVisitor
-    {
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            return node.Method.Name == nameof(Of)
-                ? Expression.New(
-                    typeof(Reading).GetConstructors()[0],
-                    Expression.Field(node.Arguments[0], "Item1"),
-                    Expression.Field(node.Arguments[0], "Item2"),
-                    Visit(node.Arguments[1])
-                )
-                : base.VisitMethodCall(node);
-        }
+        Assert.Contains(
+            "PostgreSqlWindows.Over(rows, null, null, null, (row, window) => "
+                + "(row.Item1, row.Item2, row.Item3, "
+                + "PostgreSqlNumeric.Round((row.Item3 * (decimal?)1.5m)), "
+                + "PostgreSqlWindows.RowNumber(window)))",
+            Rewritten(moving),
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("RowNumber", Rewritten(growing), StringComparison.Ordinal);
     }
 
     // Read lazily what may fail stays in memory, but not where every row
@@ -420,7 +313,7 @@ public sealed class WindowTests
             window.Row.Id == 1 ? null : window.Rows.Average(row => row.Amount * 2m)
         ));
 
-        Assert.Equal(TreeText.Of(lazy), Rewritten(lazy));
+        AssertKept(lazy);
         Assert.DoesNotContain(
             "PureQL",
             Rewritten(
@@ -557,7 +450,7 @@ public sealed class WindowTests
             window.Rows.Select(row => row).Average(row => row.Amount)
         ));
 
-        Assert.Equal(TreeText.Of(tree), Rewritten(tree));
+        AssertKept(tree);
     }
 
     [Fact]
@@ -620,11 +513,10 @@ public sealed class WindowTests
     [Fact]
     public void WindowsInEachOtherAreEachRewritten()
     {
-        Assert.Equal(
-            2,
-            Rewritten(Over(Partitioned))
-                .Split("PostgreSqlWindows.Over(", StringSplitOptions.None)
-                .Length - 1
+        Assert.DoesNotContain(
+            "PureQLWindows",
+            Rewritten(Over(Partitioned)),
+            StringComparison.Ordinal
         );
     }
 

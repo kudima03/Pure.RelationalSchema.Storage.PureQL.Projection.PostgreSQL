@@ -41,7 +41,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     // removed from it.
     internal static readonly HashSet<string> Refused =
     [
-        "CircularMeanHourPerUserQuery",
         "CodesMatchedByRegexQuery",
         "ComputedKeysSelectorsAndDefaultsInWindowsQuery",
         "ConcatAllNamesPerCountryQuery",
@@ -49,7 +48,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "ContextsOfRecursiveStepsQuery",
         "CountDistinctOverWindowsQuery",
         "CountDistinctSelectorKindsQuery",
-        "CovarianceAndCorrelationPerTenantQuery",
         "DatetimeZoneKindsQuery",
         "DeclaredOperatorTypesInGroupsQuery",
         "EveryAggregateOverARangeQuery",
@@ -59,11 +57,8 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "EveryOperatorSignatureInATotalQuery",
         "FixedWidthReportLinesQuery",
         "FoldCaseQuery",
-        "GreatestAndLeastOfEveryTypeQuery",
         "GroupingWithoutAccentsQuery",
-        "GrowthPerUserQuery",
         "HierarchyWalkWithAggregatedStepsQuery",
-        "HourAsAnAngleQuery",
         "JoinOnNormalizedSkuQuery",
         "LiftedOverEveryOperandQuery",
         "LocalBusinessDayQuery",
@@ -103,17 +98,9 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "PaddingAndJoiningCornersQuery",
         "PaddingAndJoiningInATotalQuery",
         "PaddingAndJoiningQuery",
-        "PairStatisticsInAGroupedQuery",
-        "PairStatisticsInATotalQuery",
-        "PairStatisticsOperandKindsQuery",
-        "PairStatisticsOverWindowsQuery",
         "PartsLiftedOverEveryPartQuery",
         "PathCountsPerDepthQuery",
-        "PowersAndLogarithmsCornersQuery",
-        "PowersAndLogarithmsInEveryClauseQuery",
-        "PowersAndLogarithmsQuery",
         "PriceStatisticsPerProductQuery",
-        "RegressionInATotalQuery",
         "RegularExpressionDialectQuery",
         "RegularExpressionsInATotalQuery",
         "RegularExpressionsQuery",
@@ -126,10 +113,8 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "ReplacePositionSplitPartQuery",
         "RoundHalfToEvenInATotalQuery",
         "RoundedIntegersAsIntegerOperandsQuery",
-        "RoundingDecimalResultsQuery",
         "RowExpressionsInWindowsQuery",
         "ScoresAgainstTheDistributionQuery",
-        "StandardDeviationByHandQuery",
         "StatisticsForEveryTypeQuery",
         "StatisticsFromAGroupedSubqueryQuery",
         "StatisticsPerStatusQuery",
@@ -141,31 +126,12 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "TemporalMeansOverWindowsQuery",
         "TemporalMeansWithPredicatesQuery",
         "TreeInReadingOrderQuery",
-        "TrigonometricIdentitiesQuery",
-        "TrigonometryOverAggregatesInATotalQuery",
         "TrimQuery",
         "UpperLowerQuery",
         "UsersPerEmailDomainByRegexQuery",
         "UsersPerEmailDomainQuery",
         "ZoneExpressionKindsQuery",
         "ZoneNameFormsQuery",
-    ];
-
-    // The translated samples whose decimals differ from the interpreter's in
-    // their last digit: the translator renders the interpreter's decimal
-    // division as PostgreSQL's numeric division rounded to the places of a
-    // System.Decimal, which is the specification's quotient, but arithmetic
-    // over several quotients (a long list of operands, a quotient among the
-    // terms of a sum) can still end in another digit. That is the
-    // translator's rendering of a BCL shape the interpreter writes itself,
-    // not a rewrite of this package, and it is the same without it; these
-    // samples compare with the expected result to 12 significant digits
-    // only, as the interpreter's own tests do.
-    internal static readonly HashSet<string> DividedInPostgreSql =
-    [
-        "LongOperandListsQuery",
-        "NestedAndFlatOperatorsQuery",
-        "OperatorsOverAListInEveryContextQuery",
     ];
 
     public static TheoryData<string> SamplesWithResult =>
@@ -234,9 +200,7 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
 
         Assert.Equal(386, names.Count);
         Assert.Subset(names, Refused);
-        Assert.Subset(names, DividedInPostgreSql);
         Assert.Subset(names, ReadingNoStoredTable);
-        Assert.Empty(Refused.Intersect(DividedInPostgreSql));
     }
 
     private static void AssertExact(
@@ -246,12 +210,7 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
     )
     {
         bool ordered = Sample.Named(name).IsOrdered;
-        IReadOnlyList<string> text = ResultText.Of(actual, ordered);
-
-        if (!DividedInPostgreSql.Contains(name))
-        {
-            Assert.Equal(ResultText.Of(memory, ordered), text);
-        }
+        Assert.Equal(ResultText.Of(memory, ordered), ResultText.Of(actual, ordered));
 
         if (ReadingNoStoredTable.Contains(name))
         {

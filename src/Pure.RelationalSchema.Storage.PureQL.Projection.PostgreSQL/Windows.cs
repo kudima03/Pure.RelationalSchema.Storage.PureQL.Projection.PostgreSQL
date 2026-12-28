@@ -17,19 +17,20 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   one sort key, both bounds included and the current row's peers inside;
 // - rowNumber, rank, denseRank and ntile (ROW_NUMBER, RANK, DENSE_RANK, NTILE);
 //   percentRank and cumulativeDistribution from RANK, CUME_DIST and the rows
-//   of the partition, divided exactly and rounded once to 28 places
+//   of the partition, divided exactly and rounded once to 28 digits
 //   (PostgreSQL's PERCENT_RANK and CUME_DIST themselves are double precision);
 // - previous and next (LAG and LEAD with the offset and the default, which
 //   PostgreSQL reads in the current row and only for a missing row);
 // - count, sum, min, max, any and all over the frame (window aggregates, with
 //   a predicate as FILTER), which the translator renders as over a group;
-// - average, a sum and a count of the frame divided exactly (Means), and
+// - average, a sum and a count of the frame divided exactly (Decimals), and
 //   first and last (FIRST_VALUE and LAST_VALUE), of an order the rows of the
 //   frame are in or of any order of the whole partition.
-// What takes more than one window, or reads a function of one several times,
-// is computed over the rows with those functions held beside each
-// (WindowRows): a quotient, first and last in an order of their own, a frame
-// read from its sides (Frames, Sides).
+// What takes more than one window, reads a function of one several times, or
+// rounds or divides one, which PostgreSQL does in a subquery that reads no
+// window, is computed over the rows with those functions held beside each
+// (WindowRows): an average, a sum of decimals, first and last in an order of
+// their own, a frame read from its sides (Frames, Sides).
 // The window is left as it is, and runs in memory, when its function is one
 // PostgreSQL computes otherwise: an aggregate of PureQLAggregates, which the
 // translator does not know, but for the statistics that Statistics writes as
@@ -37,16 +38,16 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // written for PostgreSQL (Frames); and when a part of its value that not
 // every row evaluates (a branch of if, a later operand of coalesce, and or
 // or) aggregates what may fail (WindowFunctions). The translator refuses
-// what it cannot translate (concatAll, countDistinct, and first and last in
-// an order the frame is not in, the min and max of strings and uuids), which
-// then runs in memory too.
+// what it cannot translate (concatAll, countDistinct, first and last in an
+// order the frame is not in, and the min and max of strings), which then runs in
+// memory too.
 internal static class Windows
 {
     public static Expression? Rewritten(MethodCallExpression call)
     {
-        if (WindowRows.Filtered(call) is Expression filtered)
+        if ((WindowRows.Filtered(call) ?? WindowRows.Selected(call)) is Expression over)
         {
-            return filtered;
+            return over;
         }
 
         if (
@@ -127,7 +128,6 @@ internal static class Windows
             row,
             over,
             partition,
-            rows,
             out IReadOnlyList<Window> sorted
         );
         IReadOnlyList<Window> windows = [over, .. sorted];
@@ -144,19 +144,23 @@ internal static class Windows
         }
 
         WindowRows held = WindowRows.Of(rows);
-        bool direct = windows.Count == 1 && !Means.In(value);
+        bool direct = windows.Count == 1 && !Held.IsRounded(value, over.Parameter);
+        bool movable = Rebased.Can(
+            [
+                value,
+                .. windows.SelectMany(window => new[] { window.Partition, window.Order }),
+            ],
+            row.Type
+        );
 
-        return
-            (direct && held.IsRow)
-            || Rebased.Can(
-                [
-                    value,
-                    .. windows.SelectMany(window =>
-                        new[] { window.Partition, window.Order }
-                    ),
-                ],
-                row.Type
-            )
+        if (movable && windows.Any(Terms.Move))
+        {
+            Terms terms = new(row);
+            value = terms.Visit(value);
+            held = terms.Values.Count == 0 ? held : held.Computing(row, terms.Values);
+        }
+
+        return (direct && held.IsRow) || movable
             ? (direct ? held.Passed(over, row, value) : Read(held, windows, row, value))
             : null;
     }
@@ -178,20 +182,23 @@ internal static class Windows
 
             if (functions.Values.Count > 0)
             {
-                rows = rows.Holding(window, row, functions.Values);
+                rows = rows.Holding(
+                    window,
+                    row,
+                    [
+                        .. functions.Values.Select(value =>
+                            (value.Name, Decimals.Held(value.Value))
+                        ),
+                    ]
+                );
             }
         }
 
-        Window none = new(windows[0].Parameter, null, null, null);
-        Means means = new();
-        value = means.Visit(value);
-
-        if (means.Values.Count > 0)
-        {
-            rows = rows.Holding(none, row, means.Values);
-        }
-
-        return rows.Passed(none, row, value);
+        return rows.Passed(
+            new Window(windows[0].Parameter, null, null, null),
+            row,
+            value
+        );
     }
 
     // The first sort key, the one key of a range; false when a sort key is no

@@ -41,7 +41,8 @@ internal sealed class Fallible : ExpressionVisitor
                     is nameof(IComparer<>.Compare)
                         or nameof(string.CompareOrdinal)
                         or nameof(Equals)
-                || IsCell(call),
+                || IsCell(call)
+                || Decimals.IsMean(call),
             NewExpression created => created.Type.FullName?.StartsWith(
                 "System.ValueTuple",
                 StringComparison.Ordinal

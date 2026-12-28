@@ -6,19 +6,24 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Data;
 
 // The tree the rewriting dataset hands to the provider of its tables for a
 // query over the sample fixtures, and the projection, which then ran in
-// memory.
+// memory; twice, that of a dataset of the dataset.
 internal static class RewrittenTree
 {
-    public static (Expression Tree, PureQLProjection Projection) Of(PureQLQuery query)
+    public static (Expression Tree, PureQLProjection Projection) Of(
+        PureQLQuery query,
+        bool twice = false
+    )
     {
         RefusingProvider provider = new();
         IStoredSchemaDataSet[] datasets =
         [
-            .. PostgreSqlDatabase.InMemory.Select(
-                dataset => new PureQLPostgreSqlSchemaDataSet(
+            .. PostgreSqlDatabase.InMemory.Select(dataset =>
+            {
+                PureQLPostgreSqlSchemaDataSet once = new(
                     RefusingTable.Schema(dataset, provider)
-                )
-            ),
+                );
+                return twice ? new PureQLPostgreSqlSchemaDataSet(once) : once;
+            }),
         ];
         PureQLProjection projection = new(datasets, query, SampleParameters.Values);
 

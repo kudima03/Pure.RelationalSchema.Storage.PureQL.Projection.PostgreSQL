@@ -3,14 +3,16 @@ using Linq.Expressions.Translation.PostgreSql;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 
-// The statistics that are one quotient of exact sums, variancePopulation,
-// varianceSample, covariancePopulation, covarianceSample, regressionSlope,
-// regressionIntercept and regressionRSquared, written as that quotient.
+// The statistics that are one quotient of exact sums, or the root of one:
+// variancePopulation, varianceSample, standardDeviationPopulation,
+// standardDeviationSample, covariancePopulation, covarianceSample, correlation,
+// regressionSlope, regressionIntercept and regressionRSquared.
 // PostgreSQL's own do not compute the specification's value (VAR_POP over
 // numeric rounds to about 20 digits, COVAR_* and REGR_* are double
 // precision), but its COUNT and its SUM of numerics and of their products
 // are exact, and each statistic is one division of two polynomials in them
-// (Moments), as the interpreter computes it, which Ratio rounds once.
+// (Moments), as the interpreter computes it, which PostgreSqlNumeric rounds
+// once, with its root where it has one.
 //
 // A statistic counts the non-null values, or the pairs of two non-null
 // values; no value, one value for a sample form and one x for a regression
@@ -30,30 +32,25 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // sums and the quotient of what was read cannot fail where the statistic is
 // not read: a quotient is computed in the CASE that reads it.
 //
-// Left as they are, so that the query runs in memory:
-// - standardDeviation* and correlation, which need a square root rounded
-//   once to 28 digits, and median, the percentiles and mode, which need the
-//   values in their order;
-// - a statistic of values computed with a quotient or a mean (Quotients), in
-//   its selector or in the rows it reads: PostgreSQL holds such a value in 29
-//   digits where the specification holds 28 (4 / 3), and a statistic of it
-//   ends in another digit.
+// Left as they are, so that the query runs in memory: median, the percentiles
+// and mode, which need the values in their order.
 internal sealed class Statistics : ExpressionVisitor
 {
     private static readonly Dictionary<string, Func<Moments, Expression>> All = new()
     {
         [nameof(PureQLAggregates.VariancePopulation)] = Moments.VariancePopulation,
         [nameof(PureQLAggregates.VarianceSample)] = Moments.VarianceSample,
+        [nameof(PureQLAggregates.StandardDeviationPopulation)] =
+            Moments.StandardDeviationPopulation,
+        [nameof(PureQLAggregates.StandardDeviationSample)] =
+            Moments.StandardDeviationSample,
         [nameof(PureQLAggregates.CovariancePopulation)] = Moments.CovariancePopulation,
         [nameof(PureQLAggregates.CovarianceSample)] = Moments.CovarianceSample,
+        [nameof(PureQLAggregates.Correlation)] = Moments.Correlation,
         [nameof(PureQLAggregates.RegressionSlope)] = Moments.RegressionSlope,
         [nameof(PureQLAggregates.RegressionIntercept)] = Moments.RegressionIntercept,
         [nameof(PureQLAggregates.RegressionRSquared)] = Moments.RegressionRSquared,
     };
-
-    // The parameters of lambdas whose rows hold a value computed with a
-    // quotient.
-    private readonly HashSet<ParameterExpression> _quotients = [];
 
     // The selector being written in two, or none.
     private Named? _named;
@@ -69,14 +66,7 @@ internal sealed class Statistics : ExpressionVisitor
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        List<ParameterExpression> rows = [.. node.Arguments.SelectMany(Parameters)];
-
-        if (rows.Count > 0 && Sources(node).Any(Holds))
-        {
-            _quotients.UnionWith(rows);
-        }
-
-        return IsStatistic(node) && !Holds(node.Arguments[0])
+        return IsStatistic(node)
                 ? Quotient(All[node.Method.Name], Visit(node.Arguments[0]))
             : IsProjection(node) && Projected(node) is Expression projected ? projected
             : base.VisitMethodCall(node);
@@ -144,12 +134,6 @@ internal sealed class Statistics : ExpressionVisitor
             return null;
         }
 
-        // Every lambda reads the groups the last one does.
-        if (lambdas[^1].Parameters.Any(_quotients.Contains))
-        {
-            _quotients.UnionWith(lambdas[0].Parameters);
-        }
-
         Named? outer = _named;
         Named named = new(lambdas[0].Parameters);
         _named = named;
@@ -212,26 +196,6 @@ internal sealed class Statistics : ExpressionVisitor
                         [.. step.First.Arguments.Skip(2)]
                     )
             );
-    }
-
-    // What gives an operator the rows its lambdas read: its other arguments,
-    // and for a recursive query also what its next computes.
-    private static IEnumerable<Expression> Sources(MethodCallExpression node)
-    {
-        return node.Arguments.Where(argument =>
-            node.Method.DeclaringType == typeof(PostgreSqlRecursion)
-            || !Parameters(argument).Any()
-        );
-    }
-
-    private bool Holds(Expression values)
-    {
-        return Quotients.In(values, _quotients);
-    }
-
-    private static IEnumerable<ParameterExpression> Parameters(Expression argument)
-    {
-        return Lambda(argument)?.Parameters ?? Enumerable.Empty<ParameterExpression>();
     }
 
     private static LambdaExpression? Lambda(Expression argument)

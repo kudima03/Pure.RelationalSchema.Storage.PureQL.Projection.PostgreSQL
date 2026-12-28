@@ -32,7 +32,10 @@ internal sealed class RewritingTable : IStoredTableDataSet
 
     public Expression Expression => Expression.Constant(this, typeof(IQueryable<IRow>));
 
-    public IQueryProvider Provider => new RewritingProvider(Origin.Provider);
+    // The provider of an origin that rewrites itself, a table of a dataset of a
+    // dataset, rewrites the tree once, down to the last origin.
+    public IQueryProvider Provider =>
+        Origin.Provider as RewritingProvider ?? new RewritingProvider(Origin.Provider);
 
     // The table a schema dataset holds for an origin's table: the origin
     // itself when its provider runs a tree in .NET, where the projection
@@ -81,8 +84,6 @@ internal sealed class RewritingTable : IStoredTableDataSet
     {
         Expression rows = Origin.Expression;
 
-        return rows is ConstantExpression
-            ? Origin
-            : Origin.Provider.CreateQuery<IRow>(Rewriter.Rewritten(rows));
+        return rows is ConstantExpression ? Origin : Provider.CreateQuery<IRow>(rows);
     }
 }
