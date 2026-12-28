@@ -33,8 +33,9 @@ internal sealed class Fallible : ExpressionVisitor
     {
         return node switch
         {
-            UnaryExpression { NodeType: ExpressionType.Convert } conversion =>
-                conversion.Method is null && Keeps(conversion),
+            UnaryExpression { NodeType: ExpressionType.Convert } conversion => Keeps(
+                conversion
+            ),
             MethodCallExpression call => call.Method.DeclaringType == typeof(Enumerable)
                 || call.Method.DeclaringType == typeof(Queryable)
                 || call.Object?.Type.Name == typeof(PureQLWindow<>).Name
@@ -104,7 +105,7 @@ internal sealed class Fallible : ExpressionVisitor
             ?? conversion.Operand.Type;
         Type to = Nullable.GetUnderlyingType(conversion.Type) ?? conversion.Type;
 
-        return to.IsAssignableFrom(from)
+        return (conversion.Method is null && to.IsAssignableFrom(from))
             || (from == typeof(int) && to == typeof(long))
             || ((from == typeof(int) || from == typeof(long)) && to == typeof(decimal));
     }
