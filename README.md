@@ -48,6 +48,8 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters of one code point each | `BTRIM`, `LTRIM`, `RTRIM` |
 | `concatWith` | each value that is not null after a separator, joined with `\|\|`, less the first separator |
 | `padStart`, `padEnd` to a literal or parameter `length` up to 1000, with a `fill` that reads no row | the padding written in the statement, as much of it as the operand is short of: `SUBSTRING('00000', 1, GREATEST(5 - LENGTH(x), 0)) \|\| x` |
+| `upper`, `lower`, `foldCase` | `UPPER`, `LOWER` and `CASEFOLD` of the text `COLLATE "pg_unicode_fast"`: Unicode's full mappings with the final sigma and no language, whatever the locale of the database. PostgreSQL 18 or later (see *Known gaps*) |
+| `removeDiacritics` | `NORMALIZE(REGEXP_REPLACE(NORMALIZE(x, NFD), '[...]', '', 'g'), NFC)`, the ranges of the nonspacing marks written in the pattern |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `asString` of a `boolean`, `date`, `time` or `datetime` | `CASE`, and the parts `EXTRACT`ed and written with their zeros, so that no setting of the session (`DateStyle`, `TimeZone`) changes the text; a year outside 0001 to 9999, which PostgreSQL's dates reach, fails the statement |
 | `asString` of a `decimal` | the text of the value, `RTRIM(RTRIM(CAST(ROUND(x, 28) AS text), '0'), '.')` |
@@ -69,23 +71,25 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a range of a distance PostgreSQL cannot subtract from every date (its timestamps end in 4714 BC) and that is shorter than the calendar;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated (unless every row evaluates the same function elsewhere in the expression);
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
-- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
+- the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
 - `round` of an integer and `truncate` with a `digits` parameter bound to null, and the parts and periods, the months between, the month arithmetic and the datetime from parts of a time zone;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 91 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 81 through this dataset. Every other one gives exactly the text of every cell the interpreter gives in memory.
 
 ## Known gaps
 
+- `upper`, `lower` and `foldCase` need PostgreSQL 18. On an older server a query with one of them fails, with the SQLSTATE 42704 (no collation `pg_unicode_fast`) or 42883 (no function `casefold`), and does not run in memory: the server is not asked for its version before the statement. `removeDiacritics` runs on every supported version.
+- The interpreter maps case with the data of Unicode 16.0, and PostgreSQL with that of its own version, which the specification leaves open. PostgreSQL 18 (Unicode 16.0) gives the interpreter's text for every code point and around every sigma. PostgreSQL 19 (Unicode 17.0) also maps what Unicode 17.0 added: `upper` maps U+A7CF, U+A7D3, U+A7D5 and U+16EBB to U+16ED3, and `lower` and `foldCase` map U+A7CE, U+A7D2, U+A7D4 and U+16EA0 to U+16EB8, which the interpreter keeps; and beside a capital sigma `lower` reads the letters and marks of Unicode 17.0, and U+0295, by their new properties, which may change the choice between `σ` and `ς`. Every other text is the same. `removeDiacritics` and `normalize` depend on the version in the same way in memory too, where they follow the ICU library of the host.
 - The rounding of every operation costs time where a query computes millions of decimals. Over 50,000 rows in PostgreSQL 18, a filter on a product of two columns takes 1.6 times as long as with exact numerics left unrounded, a grouped sum of products 1.5 times, an average 1.8 times; a sum of a column, arithmetic of integers and a comparison of columns take the same time.
 - PostgreSQL computes the aggregates of a grouped query's columns and order for every group, also for those `having` removes, where the specification evaluates them only for the groups it keeps: `having: greaterThan(count(), 1)` with a column `sum(integerDivide(10, n))` fails with a division by zero in a group of one row whose `n` is 0, and returns the other groups in memory. Keeping such a query in memory would keep there most grouped queries with `having` and arithmetic in an aggregate.
-- `new PureQLPostgreSqlSchemaDataSet(new PureQLFilteredSchemaDataSet(...))`: a query that runs in memory reads a filtered table from PostgreSQL under its condition, so a condition PostgreSQL cannot compute even rewritten (`upper(label) = 'APPLE'`) fails that query with `NotSupportedException`, as enumerating the filtered table itself does. The interpreter filters the stored rows in memory for its own filtered table only, which it does in the other order: `new PureQLFilteredSchemaDataSet(new PureQLPostgreSqlSchemaDataSet(...), ...)`.
+- `new PureQLPostgreSqlSchemaDataSet(new PureQLFilteredSchemaDataSet(...))`: a query that runs in memory reads a filtered table from PostgreSQL under its condition, so a condition PostgreSQL cannot compute even rewritten (one with a `trim` of a computed removable) fails that query with `NotSupportedException`, as enumerating the filtered table itself does. The interpreter filters the stored rows in memory for its own filtered table only, which it does in the other order: `new PureQLFilteredSchemaDataSet(new PureQLPostgreSqlSchemaDataSet(...), ...)`.
 
 ## Dependencies
 
 - `Pure.RelationalSchema.Storage.PureQL.Projection` 0.1.0-preview.8.0.0
 - `Linq.Expressions.Translation.PostgreSql` 0.1.0-preview.0.12.0
-- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use)
+- PostgreSQL 13 or later (`TRIM_SCALE`, which the roundings use), and 18 or later for `upper`, `lower` and `foldCase`
 - `Pure.Collections.Generic`, `Pure.RelationalSchema.HashCodes`
 
 ## Target framework
