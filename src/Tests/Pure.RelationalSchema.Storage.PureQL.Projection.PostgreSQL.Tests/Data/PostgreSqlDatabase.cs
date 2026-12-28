@@ -131,6 +131,23 @@ public sealed class PostgreSqlDatabase : IDisposable
         return values;
     }
 
+    // The texts of the one column a statement selects.
+    public IReadOnlyList<string> Strings(string statement)
+    {
+        _ = Datasets;
+        using NpgsqlCommand command = _connection.CreateCommand();
+        command.CommandText = statement;
+        using NpgsqlDataReader reader = command.ExecuteReader();
+        List<string> values = [];
+
+        while (reader.Read())
+        {
+            values.Add(reader.GetString(0));
+        }
+
+        return values;
+    }
+
     public void Dispose()
     {
         _connection.Dispose();

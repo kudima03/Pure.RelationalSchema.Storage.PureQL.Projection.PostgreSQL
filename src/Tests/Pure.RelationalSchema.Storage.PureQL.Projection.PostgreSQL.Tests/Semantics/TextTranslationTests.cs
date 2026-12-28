@@ -404,26 +404,11 @@ public sealed class TextTranslationTests(PostgreSqlDatabase database)
 
     public static TheoryData<string> Kept =>
         [
-            Trim("trim", Row("abab"), "a", "ab"),
-            Trim("trimEnd", Row("10:00:00"), ":00"),
-            Trim("trimStart", Row("e\\u0301x"), "e\\u0301"),
             "{\"operator\": \"trim\", \"type\": {\"name\": \"string\"}, \"operand\": "
                 + Field("label")
                 + ", \"removables\": ["
                 + Row("a")
                 + "]}",
-            Pad("padStart", Field("label"), Field("id"), Text("0")),
-            Pad("padEnd", Field("label"), Int("1001"), Text("0")),
-            Pad("padEnd", Field("label"), Int("9"), Field("label")),
-            Op("repeat", "string", ("operand", Field("label")), ("count", Int("2"))),
-            Op("reverse", "string", ("operand", Field("label"))),
-            Op(
-                "splitPart",
-                "string",
-                ("operand", Field("label")),
-                ("delimiter", Text("-")),
-                ("index", Int("2"))
-            ),
         ];
 
     [Theory]

@@ -6,7 +6,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 
 // The edges of the rewritten parts and periods of dates and times, no Docker:
 // the shapes of rewritten functions nested in one another and over another
-// function's result; the overloads of a zone left as they are; and the .NET
+// function's result; the parts of a local date and time; and the .NET
 // meaning of every rewritten shape over the ends of the calendar and the
 // clock, as the translator computes it in memory where the operand is a
 // literal or a parameter (a subtree without a row is evaluated, not written
@@ -84,48 +84,40 @@ public sealed class TemporalEdgeTests
     }
 
     // A part of a datetime in a zone is the part of its local date or time,
-    // which the interpreter reads with PureQLTime.LocalDate or LocalTime: the
-    // part is rewritten, the local date is not, so the provider still refuses
-    // the tree and the projection runs it in memory.
+    // which the interpreter reads with PureQLTime.LocalDate or LocalTime.
     [Fact]
-    public void PartOfALocalDateKeepsTheLocalDate()
+    public void PartOfALocalDateReadsTheLocalDate()
     {
         Expression<Func<Values, long>> call = v =>
             PureQLTime.Quarter(PureQLTime.LocalDate(v.Instant, "Asia/Kolkata"));
 
         Assert.Equal(
-            "(long)(((PureQLTime.LocalDate(v.Instant, \"Asia/Kolkata\").Month - 1) / 3)"
-                + " + 1)",
+            "(long)(((DateOnly.FromDateTime(PostgreSqlTimeZone.LocalTime((DateTimeOffset)"
+                + "DateTime.SpecifyKind(v.Instant, DateTimeKind.Utc), \"Asia/Kolkata\"))"
+                + ".Month - 1) / 3) + 1)",
             TreeText.Of(Rewriter.Rewritten(call.Body))
         );
     }
 
     [Fact]
-    public void MicrosecondOfALocalTimeKeepsTheLocalTime()
+    public void MicrosecondOfALocalTimeReadsTheLocalTime()
     {
         Expression<Func<Values, long>> call = v =>
             PureQLTime.Microsecond(PureQLTime.LocalTime(v.Instant, "Europe/Berlin"));
 
         Assert.Contains(
-            "PureQLTime.LocalTime(v.Instant, \"Europe/Berlin\")",
+            "TimeOnly.FromDateTime(PostgreSqlTimeZone.LocalTime((DateTimeOffset)DateTime"
+                + ".SpecifyKind(v.Instant, DateTimeKind.Utc), \"Europe/Berlin\"))",
             TreeText.Of(Rewriter.Rewritten(call.Body)),
             StringComparison.Ordinal
         );
     }
 
+    // The months between two instants of a zone are rewritten after the rest
+    // (LocalMonths), and whether a text names a zone is no function of a query.
     public static TheoryData<Expression<Func<Values, object>>> Kept =>
         [
-            v => PureQLTime.StartOfYear(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.StartOfQuarter(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.StartOfWeek(v.Instant, "America/New_York"),
-            v => PureQLTime.StartOfDay(v.Instant, "Asia/Kolkata"),
-            v => PureQLTime.StartOfHour(v.Instant, "Asia/Kolkata"),
-            v => PureQLTime.StartOfMinute(v.Instant, "Asia/Kolkata"),
-            v => PureQLTime.StartOfDay(v.Instant, v.Zone),
-            v => PureQLTime.LocalTime(v.Instant, "Europe/Berlin"),
-            v => PureQLTime.DatetimeFromParts(v.Date, v.Time, "Europe/Berlin"),
             v => PureQLTime.DiffMonths(v.Instant, v.Instant, "Europe/Berlin"),
-            v => PureQLTime.AddMonths(v.Instant, 1L, "Europe/Berlin"),
             v => PureQLTime.IsZone(v.Zone),
         ];
 

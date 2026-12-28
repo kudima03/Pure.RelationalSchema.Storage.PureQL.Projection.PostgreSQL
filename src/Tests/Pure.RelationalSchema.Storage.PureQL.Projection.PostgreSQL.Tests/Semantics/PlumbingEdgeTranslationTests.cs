@@ -64,11 +64,11 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     public void FilteredDatasetOverTheDatasetWithAFilterKeptInMemoryRunsInMemory()
     {
         PureQLProjection actual = new(
-            [Filtered(new PureQLPostgreSqlSchemaDataSet(Stored), UpperApple())],
+            [Filtered(new PureQLPostgreSqlSchemaDataSet(Stored), TrimmedApple())],
             PlumbingEdgeTests.WindowedQuery()
         );
 
-        AssertFilteredResult(actual, UpperApple());
+        AssertFilteredResult(actual, TrimmedApple());
         Assert.Equal(QueryExecution.InMemory, actual.Execution);
     }
 
@@ -91,7 +91,7 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Equal(QueryExecution.Translated, actual.Execution);
     }
 
-    // The query is refused (upper runs in memory), and the fallback reads the
+    // The query is refused (trim of a computed text), and the fallback reads the
     // filtered table, which is read from PostgreSQL under a filter it cannot
     // translate: the query fails, as a read of the filtered table does. It
     // runs in memory without the rewriting dataset
@@ -103,7 +103,7 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     [Fact]
     public void DatasetOverAFilteredDatasetWithAFilterPostgreSqlRefusesFailsAsTheTable()
     {
-        IStoredSchemaDataSet filtered = Filtered(Stored, UpperApple());
+        IStoredSchemaDataSet filtered = Filtered(Stored, TrimmedApple());
 
         _ = Assert.Throws<NotSupportedException>(() =>
             filtered[ReadingsTable].AsEnumerable().Count()
@@ -116,16 +116,14 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // A query PostgreSQL refuses (upper) over a filtered table whose filter
-    // it computes once rewritten (length): the fallback reads the table from
+    // A query PostgreSQL refuses (trim of a computed text) over a filtered table
+    // whose filter it computes once rewritten (length): the fallback reads the table from
     // PostgreSQL with the filter rewritten, where the filtered table's own
     // read, which names the interpreter's length, is refused.
     [Fact]
     public void DatasetOverAFilteredDatasetWithARewrittenFilterIsReadInMemory()
     {
-        PureQLQuery query = Valued(
-            $$$"""{"operator": "upper", "type": {"name": "string"}, "operand": {{{Field("label")}}}}"""
-        );
+        PureQLQuery query = Valued(FirstTrimmed);
         IStoredSchemaDataSet filtered = Filtered(Stored, PlumbingEdgeTests.LongLabels());
         PureQLProjection actual = new(
             [new PureQLPostgreSqlSchemaDataSet(filtered)],
@@ -162,11 +160,11 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
     public void FilteredDatasetWithAFilterKeptInMemoryRunsInMemoryWithoutTheDataset()
     {
         PureQLProjection actual = new(
-            [Filtered(Stored, UpperApple())],
+            [Filtered(Stored, TrimmedApple())],
             PlumbingEdgeTests.WindowedQuery()
         );
 
-        AssertFilteredResult(actual, UpperApple());
+        AssertFilteredResult(actual, TrimmedApple());
         Assert.Equal(QueryExecution.InMemory, actual.Execution);
     }
 
@@ -370,10 +368,15 @@ public sealed class PlumbingEdgeTranslationTests(PostgreSqlDatabase database)
         Assert.Contains("5 | 2", result);
     }
 
-    private static BooleanRow UpperApple()
+    // The label without the text of its own first character around it, which no
+    // set of characters given to BTRIM is.
+    private static string FirstTrimmed =>
+        $$$"""{"operator": "trim", "type": {"name": "string"}, "operand": {{{Field("label")}}}, "removables": [{"operator": "substring", "type": {"name": "string"}, "operand": {{{Field("label")}}}, "start": {"type": {"name": "integer"}, "value": 1}, "length": {"type": {"name": "integer"}, "value": 1}}]}""";
+
+    private static BooleanRow TrimmedApple()
     {
         return PlumbingEdgeTests.Condition(
-            $$$"""{"operator": "equal", "type": {"name": "boolean"}, "left": {"operator": "upper", "type": {"name": "string"}, "operand": {{{Field("label")}}}}, "right": {"type": {"name": "string"}, "value": "APPLE"}}"""
+            $$$"""{"operator": "equal", "type": {"name": "boolean"}, "left": {{{FirstTrimmed}}}, "right": {"type": {"name": "string"}, "value": "pple"}}"""
         );
     }
 

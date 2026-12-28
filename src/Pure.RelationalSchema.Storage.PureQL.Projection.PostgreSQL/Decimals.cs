@@ -202,11 +202,16 @@ internal sealed class Decimals : ExpressionVisitor
 
     // The sum of the values over the number of those that are not null, null for
     // none. Those of all the rows of a query are the ones of a group of them, so
-    // that they are read once.
+    // that they are read once. The mean of one value, a constant, is that value.
     private Expression Average(MethodCallExpression node)
     {
         LambdaExpression selector = Lambda(node.Arguments[1])!;
         Expression rows = Visit(node.Arguments[0])!;
+
+        if (OneValue.Of(rows, (LambdaExpression)Visit(selector)!) is Expression one)
+        {
+            return one;
+        }
 
         if (node.Method.DeclaringType == typeof(Enumerable))
         {
