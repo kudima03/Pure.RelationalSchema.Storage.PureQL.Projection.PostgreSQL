@@ -12,7 +12,7 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Seman
 // Unicode 16.0, PostgreSQL 18 with the same and PostgreSQL 19 with that of
 // Unicode 17.0: what the later version changed is listed here, and a server of
 // a version not listed fails the tests, so that its differences are looked at.
-// Needs Docker (PostgreSQL 18 or later).
+// Needs Docker.
 public sealed class UnicodeTextTranslationTests(PostgreSqlDatabase database)
     : IClassFixture<PostgreSqlDatabase>
 {

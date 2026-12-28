@@ -44,7 +44,8 @@ public sealed class StatisticTests
         Assert.Equal(3, Count(rewritten, ".Sum("));
     }
 
-    // having and the order are of the values, after them.
+    // having and the order are of the values, after them. The values a statistic of
+    // having reads stand beside a number, which keeps them in a derived table.
     [Fact]
     public void GroupsAreFilteredAndSortedByTheValues()
     {
@@ -57,11 +58,12 @@ public sealed class StatisticTests
 
         Assert.Contains(
             $".Select(filtered => ({Sums("filtered")}, filtered.Max(), filtered.Key))"
-                + ".Where(values => ",
+                + ", null, null, null, (values, window) => "
+                + "(values, PostgreSqlWindows.RowNumber(window))).Where(held => ",
             rewritten
         );
         Assert.EndsWith(
-            ".ThenByDescending(values => values.Item4).Select(values => values.Item5)",
+            ".ThenByDescending(held => held.Item1.Item4).Select(held => held.Item1.Item5)",
             rewritten
         );
         Assert.Equal(3, Count(rewritten, ".Sum("));
