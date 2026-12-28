@@ -46,7 +46,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "ConcatAllNamesPerCountryQuery",
         "ConstantOperandsNeverNullableQuery",
         "ContextsOfRecursiveStepsQuery",
-        "CountDistinctOverWindowsQuery",
         "CountDistinctSelectorKindsQuery",
         "DatetimeZoneKindsQuery",
         "EveryAggregateOverARangeQuery",

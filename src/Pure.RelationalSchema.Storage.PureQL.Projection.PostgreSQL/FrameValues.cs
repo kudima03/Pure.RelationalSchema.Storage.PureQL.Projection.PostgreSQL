@@ -15,6 +15,12 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 //   value from the row that many places before, or after, in that order. The
 //   rows equal on every key of the order are numbered in the order of the
 //   window, as the interpreter takes them.
+// - countDistinct: a frame that holds the rows of the partition from the first,
+//   or up to the last, holds a value if it holds the first, or the last, row
+//   with it, so those rows are marked and counted: COUNT(*) FILTER (WHERE
+//   marked). A frame that moves on both sides may hold any of the rows with a
+//   value: the values are numbered, DENSE_RANK, and the frame's array of the
+//   numbers is grouped.
 internal sealed class FrameValues(
     ParameterExpression origin,
     ParameterExpression row,
@@ -33,8 +39,125 @@ internal sealed class FrameValues(
             {
                 nameof(Enumerable.FirstOrDefault) => First(node),
                 nameof(Enumerable.Min) or nameof(Enumerable.Max) => Extreme(node),
+                nameof(Enumerable.LongCount) => Count(node),
                 _ => null,
             };
+    }
+
+    private Expression? Count(MethodCallExpression node)
+    {
+        if (
+            node.Arguments is not [MethodCallExpression distinct]
+            || distinct.Method.Name != nameof(Enumerable.Distinct)
+            || !Read(distinct, out Values? values)
+            || values.Order.Count > 0
+        )
+        {
+            return null;
+        }
+
+        Expression value = Held(Counted(values));
+
+        if (plan.IsPartition || plan.IsGrowing || plan.IsShrinking)
+        {
+            return plan.Call(
+                nameof(Enumerable.LongCount),
+                WindowPlan.Rows(over.Parameter),
+                plan.Of(Marked(value, plan.IsPartition ? plan.Order : null))
+            );
+        }
+
+        plan.IsStaged = true;
+        Sort order = plan.Sorted(value, false);
+        Expression number = plan.Hold(
+            window =>
+                Expression.Call(
+                    typeof(PostgreSqlWindows),
+                    nameof(PostgreSqlWindows.DenseRank),
+                    [row.Type],
+                    window.Parameter
+                ),
+            plan.Parted(
+                [],
+                [
+                    value.Type == typeof(string)
+                        ? order with
+                        {
+                            Comparer = [Expression.Constant(PostgreSqlCollation.C)],
+                        }
+                        : order,
+                ],
+                null
+            )
+        );
+        ParameterExpression other = Expression.Parameter(number.Type, "number");
+        Expression groups = Grouped(
+            Array(over, Expression.Not(WindowPlan.IsNull(value)), number),
+            Expression.Lambda(other, other)
+        );
+        return Expression.Call(
+            typeof(Enumerable),
+            nameof(Enumerable.LongCount),
+            [Element(groups)],
+            groups
+        );
+    }
+
+    // Whether a row is the one that stands for its value, not null, in every
+    // frame that holds the value: the first row with it in an order, or, in that
+    // of the window, the first or the last the frames grow to hold.
+    private Expression Marked(Expression value, IReadOnlyList<Sort>? order)
+    {
+        Expression place = plan.Hold(
+            plan.Number,
+            plan.Parted(
+                plan.Apart is Expression apart ? [apart, value] : [value],
+                order ?? [plan.Sorted(plan.Position, !plan.IsGrowing)],
+                null
+            )
+        );
+
+        return Expression.AndAlso(
+            Expression.Not(WindowPlan.IsNull(value)),
+            Expression.Equal(place, Expression.Constant(1L))
+        );
+    }
+
+    // The values of the rows kept of a frame, in the order of its window.
+    private Expression Array(Window window, Expression kept, Expression value)
+    {
+        return Expression.Call(
+            typeof(Enumerable),
+            nameof(Enumerable.ToArray),
+            [value.Type],
+            Expression.Call(
+                typeof(Enumerable),
+                nameof(Enumerable.Select),
+                [row.Type, value.Type],
+                plan.Call(
+                    nameof(Enumerable.Where),
+                    WindowPlan.Rows(window.Parameter),
+                    plan.Of(kept)
+                ),
+                plan.Of(value)
+            )
+        );
+    }
+
+    private static MethodCallExpression Grouped(Expression values, LambdaExpression key)
+    {
+        return Expression.Call(
+            typeof(Enumerable),
+            nameof(Enumerable.GroupBy),
+            [key.Parameters[0].Type, key.ReturnType],
+            values,
+            key
+        );
+    }
+
+    private static Type Element(Expression sequence)
+    {
+        return sequence.Type.GetGenericArguments()[0];
     }
 
     private Expression? First(MethodCallExpression node)

@@ -4,7 +4,7 @@ using static Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Da
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Semantics;
 
 // The aggregates of a window PostgreSQL has no window function for: first and
-// last in an order of their own, and min and max of strings,
+// last in an order of their own, min and max of strings, and countDistinct,
 // over every form of a frame, with a predicate and without.
 // Needs Docker.
 public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
@@ -80,6 +80,69 @@ public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void DistinctValuesOfAFrameAreCounted(string over)
+    {
+        foreach (string field in new[] { "n", "grp", "amount", "day", "at", "uid" })
+        {
+            Translated("countDistinct", "integer", field, null, over);
+        }
+    }
+
+    // The predicate is null, so not true, in the reading the selector fails in:
+    // NULL AND a condition evaluates the condition, and the aggregate does not.
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void SelectorIsNotEvaluatedWhereThePredicateIsNull(string over)
+    {
+        string selector = Operation(
+            "integerDivide",
+            Type("integer"),
+            $"\"left\": {Literal("integer", "10")}, \"right\": {Operation(
+                "subtract",
+                Type("integer"),
+                $"\"values\": [{Field("id")}, {Literal("integer", "3")}]"
+            )}"
+        );
+        string predicate = Operation(
+            "greaterThan",
+            Type("boolean"),
+            $"\"left\": {Field("n")}, \"right\": {Literal("integer", "0")}"
+        );
+
+        foreach (
+            (string name, string type) in new[]
+            {
+                ("countDistinct", Type("integer")),
+                ("average", Type("decimal", true)),
+                ("variancePopulation", Type("decimal", true)),
+            }
+        )
+        {
+            _ = Translation.Translated(
+                _database,
+                Valued(
+                    Operation(
+                        name,
+                        type,
+                        $"\"selector\": {selector}, \"predicate\": {predicate}, \"over\": {Written(over)}"
+                    )
+                )
+            );
+        }
+    }
+
+    // The two sides of such a range hold values of each other's.
+    [Fact]
+    public void DistinctValuesOfARangeOfTwoUnitsAreCountedInMemory()
+    {
+        _ = Translation.Refused(
+            _database,
+            Valued(Function("countDistinct", "integer", "n", null, TwoUnits, false))
+        );
+    }
+
     private void Translated(
         string name,
         string type,
@@ -95,6 +158,11 @@ public sealed class WindowValueTranslationTests(PostgreSqlDatabase database)
                 Valued(Function(name, type, field, operands, over, filtered))
             );
         }
+    }
+
+    private static string Operation(string name, string type, string operands)
+    {
+        return $"{{\"operator\": \"{name}\", \"type\": {type}, {operands}}}";
     }
 
     private static string Function(

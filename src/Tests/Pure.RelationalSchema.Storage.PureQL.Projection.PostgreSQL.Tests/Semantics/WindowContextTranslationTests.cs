@@ -273,7 +273,6 @@ public sealed class WindowContextTranslationTests(PostgreSqlDatabase database)
     // The aggregates PostgreSQL has no window form for, or computes
     // otherwise, run in memory.
     [Theory]
-    [InlineData("countDistinct", "integer", false)]
     [InlineData("median", "decimal", true)]
     public void AggregateWithoutAWindowFormRunsInMemory(
         string aggregate,

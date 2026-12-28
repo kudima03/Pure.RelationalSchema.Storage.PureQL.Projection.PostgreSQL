@@ -102,6 +102,7 @@ public sealed class WindowReachTranslationTests(PostgreSqlDatabase database)
                             true,
                             $"\"x\": {Quotient}, \"y\": {Field("id")}"
                         ),
+                        ("countDistinct", "integer", false, $"\"selector\": {Quotient}"),
                         (
                             "standardDeviationPopulation",
                             "decimal",
