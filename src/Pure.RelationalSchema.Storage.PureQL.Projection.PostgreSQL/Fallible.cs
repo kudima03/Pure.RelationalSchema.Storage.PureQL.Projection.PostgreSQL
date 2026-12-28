@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Linq.Expressions.Translation.PostgreSql;
 using Pure.Primitives.Abstractions.String;
 using Pure.RelationalSchema.Abstractions.Column;
 using Pure.RelationalSchema.Storage.Abstractions;
@@ -36,6 +37,7 @@ internal sealed class Fallible : ExpressionVisitor
                 conversion.Method is null && Keeps(conversion),
             MethodCallExpression call => call.Method.DeclaringType == typeof(Enumerable)
                 || call.Method.DeclaringType == typeof(Queryable)
+                || call.Method.DeclaringType == typeof(PostgreSqlRegex)
                 || call.Object?.Type.Name == typeof(PureQLWindow<>).Name
                 || call.Method.Name
                     is nameof(IComparer<>.Compare)

@@ -234,7 +234,6 @@ public sealed class FunctionTests
             v => PureQLText.SplitPart(v.Text, ",", 2L),
             v => PureQLText.Repeat(v.Text, 2L),
             v => PureQLText.Reverse(v.Text),
-            v => PureQLText.MatchesRegex(v.Text, "a+"),
             v => PureQLConversions.AsString(true),
             v => PureQLConversions.AsInteger("5"),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToEven),
