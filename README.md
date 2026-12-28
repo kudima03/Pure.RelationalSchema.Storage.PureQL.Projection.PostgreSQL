@@ -37,6 +37,10 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
 | The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
+| `substring`, `position` with a start | `SUBSTRING`, and `STRPOS` in the `SUBSTRING` from the start on; a start below 1 or a negative length, which PostgreSQL would count into the string, fails the statement when a row computes it |
+| `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters of one code point each | `BTRIM`, `LTRIM`, `RTRIM` |
+| `concatWith` | each value that is not null after a separator, joined with `\|\|`, less the first separator |
+| `padStart`, `padEnd` to a literal or parameter `length` up to 1000, with a `fill` that reads no row | the padding written in the statement, as much of it as the operand is short of: `SUBSTRING('00000', 1, GREATEST(5 - LENGTH(x), 0)) \|\| x` |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `asString` of a `boolean`, `date`, `time` or `datetime` | `CASE`, and the parts `EXTRACT`ed and written with their zeros, so that no setting of the session (`DateStyle`, `TimeZone`) changes the text; a year outside 0001 to 9999, which PostgreSQL's dates reach, fails the statement |
 | `asString` of a `decimal` | the value rounded as the specification rounds it, `RTRIM(RTRIM(CAST(ROUND(x, 28) AS text), '0'), '.')`; the arithmetic of its operand (`add`, `subtract`, `multiply`, `divide`, `sum`, `average`, `abs`, `round`) is computed again, every result rounded once to 28 digits and failing from 10^28 on |
@@ -54,13 +58,13 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a window whose derived columns would share their first 63 characters (PostgreSQL's identifier limit), as many nested windows reach;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated;
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
-- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
+- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
 - `asString` of a decimal whose digits in PostgreSQL are not the specification's and cannot be computed again: a quotient, an average or arithmetic over arithmetic that a subquery (or the rows of a window or a recursion) has computed, a function left in memory, a rounding to computed `digits`, and arithmetic so deep that its text would repeat a value more than 150 times (a sum of five operands, an average of quotients);
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
 - `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 139 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 132 through this dataset.
 
 ## Known gaps
 

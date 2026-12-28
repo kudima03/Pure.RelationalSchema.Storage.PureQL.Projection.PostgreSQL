@@ -381,13 +381,6 @@ public sealed class FunctionEdgeTranslationTests(PostgreSqlDatabase database)
                     )
                 )
             ),
-            Op(
-                "position",
-                "integer",
-                ("operand", Field("label")),
-                ("pattern", Text("a")),
-                ("start", Literal("integer", "2"))
-            ),
         ];
 
     [Theory]
