@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 
 namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
@@ -127,7 +128,9 @@ internal static class Numbers
 
         return digits >= Most(value.Type) ? value
             : digits < -Places ? Nothing(value)
-            : digits >= 0 ? Rounded(number, (int)digits, mode)
+            : digits > 0
+                ? WithoutZeros(Rounded(number, (int)digits, mode), Fixed((int)digits))
+            : digits == 0 ? Rounded(number, 0, mode)
             : Typed(
                 Expression.Multiply(
                     Rounded(Expression.Multiply(number, Power(digits)), 0, mode),
@@ -168,17 +171,27 @@ internal static class Numbers
     {
         bool integer = value.Type == typeof(long);
 
-        return digits >= Most(value.Type) ? value
-            : digits < -(integer ? 18 : Places) ? Nothing(value)
-            : Expression.Subtract(
+        if (digits >= Most(value.Type))
+        {
+            return value;
+        }
+
+        if (digits < -(integer ? 18 : Places))
+        {
+            return Nothing(value);
+        }
+
+        Expression truncated = Expression.Subtract(
+            value,
+            Expression.Modulo(
                 value,
-                Expression.Modulo(
-                    value,
-                    integer
-                        ? Expression.Constant((long)Math.Pow(10, -digits))
-                        : Power(-digits)
-                )
-            );
+                integer
+                    ? Expression.Constant((long)Math.Pow(10, -digits))
+                    : Power(-digits)
+            )
+        );
+
+        return digits > 0 ? WithoutZeros(truncated, Fixed((int)digits)) : truncated;
     }
 
     private static Expression Truncated(Expression value, Expression digits)
@@ -188,6 +201,37 @@ internal static class Numbers
         return Trimmed(
             Expression.Subtract(number, Expression.Modulo(number, Power(digits, -1))),
             value.Type
+        );
+    }
+
+    // The decimal places of a rounding that is a part of what this package writes,
+    // in an expression that is no constant, as those of the interpreter's round
+    // are: its zeros stay, also when the tree is rewritten twice (Decimals).
+    public static Expression Fixed(int places)
+    {
+        return Expression.Convert(Expression.Constant(places), typeof(int));
+    }
+
+    // A decimal rounded to some decimal places without the zeros they end in,
+    // which are more digits than a decimal is read with where the value has many
+    // before its point. They end at the point of its text, which every value
+    // has once it is rounded to those places half away from zero, also a
+    // quotient, which the translator writes without its zeros.
+    public static Expression WithoutZeros(Expression number, Expression places)
+    {
+        return Shape.Of(
+            (decimal value) =>
+                decimal.Parse(
+                    value.ToString().TrimEnd('0'),
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture
+                ),
+            number is MethodCallExpression { Arguments.Count: 3 } rounded
+            && rounded.Method.Name == nameof(Math.Round)
+            && rounded.Arguments[2]
+                is ConstantExpression { Value: MidpointRounding.AwayFromZero }
+                ? number
+                : ToPlaces(number, places, MidpointRounding.AwayFromZero)
         );
     }
 
@@ -243,13 +287,22 @@ internal static class Numbers
         MidpointRounding mode
     )
     {
+        return ToPlaces(number, Expression.Constant(digits), mode);
+    }
+
+    private static Expression ToPlaces(
+        Expression number,
+        Expression places,
+        MidpointRounding mode
+    )
+    {
         return Expression.Call(
             typeof(Math).GetMethod(
                 nameof(Math.Round),
                 [typeof(decimal), typeof(int), typeof(MidpointRounding)]
             )!,
             number,
-            Expression.Constant(digits),
+            places,
             Expression.Constant(mode)
         );
     }

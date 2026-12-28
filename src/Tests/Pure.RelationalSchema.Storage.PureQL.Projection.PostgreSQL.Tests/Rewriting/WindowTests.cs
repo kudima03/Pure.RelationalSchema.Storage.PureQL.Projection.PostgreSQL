@@ -648,8 +648,9 @@ public sealed class WindowTests
         Assert.Contains("[ROWS BETWEEN 3 PRECEDING AND CURRENT ROW]", Rewritten(tree));
     }
 
+    // The frame fails where the query runs, in memory.
     [Fact]
-    public void NegativeFrameCountFailsAsInMemory()
+    public void WindowOfAFrameThatFailsIsKept()
     {
         Holder count = new() { Value = -1 };
         Expression tree = Tree(rows =>
@@ -665,7 +666,7 @@ public sealed class WindowTests
             )
         );
 
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() => Rewriter.Rewritten(tree));
+        Assert.Equal(TreeText.Of(tree), Rewritten(tree));
     }
 
     private static Expression Ranked<TResult>(

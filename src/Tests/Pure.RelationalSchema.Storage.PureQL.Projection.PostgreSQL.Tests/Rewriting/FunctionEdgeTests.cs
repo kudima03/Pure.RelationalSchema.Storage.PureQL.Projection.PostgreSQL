@@ -32,7 +32,7 @@ public sealed class FunctionEdgeTests
             },
             {
                 v => PureQLMath.Round(v.Decimal, 27L, MidpointRounding.ToEven),
-                "(object)Math.Round(v.Decimal, 27, MidpointRounding.ToEven)"
+                "(object)Decimal.Parse(Math.Round(Math.Round(v.Decimal, 27, MidpointRounding.ToEven), (int)27, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, 0L, MidpointRounding.AwayFromZero),
@@ -70,7 +70,7 @@ public sealed class FunctionEdgeTests
             { v => PureQLMath.Truncate(v.Integer, long.MaxValue), "(object)v.Integer" },
             {
                 v => PureQLMath.Truncate(v.Decimal, 27L),
-                "(object)(v.Decimal - (v.Decimal % 0.000000000000000000000000001m))"
+                "(object)Decimal.Parse(Math.Round((v.Decimal - (v.Decimal % 0.000000000000000000000000001m)), (int)27, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
             },
             { v => PureQLMath.Truncate(v.Decimal, 28L), "(object)v.Decimal" },
             {
@@ -116,7 +116,7 @@ public sealed class FunctionEdgeTests
                         PureQLMath.Modulo(v.Decimal, 3m),
                         PureQLMath.Truncate(v.Decimal2, 1L)
                     ),
-                "(object)(long)(((v.Decimal % 3m) - ((v.Decimal % 3m) % (v.Decimal2 - (v.Decimal2 % 0.1m)))) / (v.Decimal2 - (v.Decimal2 % 0.1m)))"
+                "(object)(long)(((v.Decimal % 3m) - ((v.Decimal % 3m) % Decimal.Parse(Math.Round((v.Decimal2 - (v.Decimal2 % 0.1m)), (int)1, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture))) / Decimal.Parse(Math.Round((v.Decimal2 - (v.Decimal2 % 0.1m)), (int)1, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture))"
             },
             {
                 v =>
@@ -291,7 +291,6 @@ public sealed class FunctionEdgeTests
             v => PureQLMath.Round(v.Integer, -1L, MidpointRounding.ToNegativeInfinity),
             v => PureQLMath.Round(v.Integer, v.Other2, MidpointRounding.ToZero),
             v => Math.Round(v.Decimal, (int)v.Integer, MidpointRounding.ToZero),
-            v => Math.Round(v.Decimal, 3, MidpointRounding.ToEven),
             v => Math.Round(v.Decimal, v.Text.Length, MidpointRounding.AwayFromZero),
         ];
 

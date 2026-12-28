@@ -122,17 +122,13 @@ internal sealed class Aggregates : ExpressionVisitor
     {
         if (!IsRows(node))
         {
-            return
-                node.Method.IsGenericMethod
-                && node.Method.GetGenericMethodDefinition() == KeptMethod
-                ? node
-                : base.VisitMethodCall(node);
+            return IsKept(node) ? node : base.VisitMethodCall(node);
         }
 
         LambdaExpression? selector = First(node);
 
         return selector is null || !Fallible.Is(selector.Body) ? Rows(node)
-            : Queries.In(selector.Body) ? Kept(node)
+            : Queries.In(selector.Body) ? Marked(node)
             : Taken(selector, (MethodCallExpression)node.Arguments[0]);
     }
 
@@ -150,7 +146,7 @@ internal sealed class Aggregates : ExpressionVisitor
         {
             if (!IsGuarded(node))
             {
-                return Kept(node);
+                return Marked(node);
             }
 
             node = (MethodCallExpression)Filtered(node, (ParameterExpression)Root(node));
@@ -191,21 +187,29 @@ internal sealed class Aggregates : ExpressionVisitor
             );
     }
 
-    // An aggregate PostgreSQL would compute where the specification does not:
-    // no provider runs the marker, so the provider refuses the tree and the
-    // projection runs its own in memory.
-    internal static T Kept<T>(T aggregate)
+    // A value PostgreSQL would not compute as the specification does: an
+    // aggregate it computes where the specification does not, or arithmetic of
+    // more digits than a decimal is read with (Decimals). No provider runs the
+    // marker, so the provider refuses the tree and the projection runs its own
+    // in memory.
+    internal static T Kept<T>(T value)
     {
         throw new NotSupportedException(
             "PostgreSQL computes an aggregate, and the selector of first and last, "
-                + "for every group or row, also where the query does not read it: "
-                + $"{aggregate}."
+                + "for every group or row, also where the query does not read it, "
+                + $"and decimals of more than 28 digits: {value}."
         );
     }
 
-    private static MethodCallExpression Kept(MethodCallExpression node)
+    public static MethodCallExpression Marked(Expression node)
     {
         return Expression.Call(KeptMethod.MakeGenericMethod(node.Type), node);
+    }
+
+    public static bool IsKept(MethodCallExpression node)
+    {
+        return node.Method.IsGenericMethod
+            && node.Method.GetGenericMethodDefinition() == KeptMethod;
     }
 
     // The chain of operators with the group's rows filtered by the conditions

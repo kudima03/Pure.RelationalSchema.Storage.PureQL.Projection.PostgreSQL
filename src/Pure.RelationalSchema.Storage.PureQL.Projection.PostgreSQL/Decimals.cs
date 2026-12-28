@@ -22,6 +22,10 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // asString of what holds one is left, and the query runs in memory. So is
 // asString of arithmetic so deep that its text would repeat a value too often,
 // as a rounding reads its value three times, and a quotient its operands more.
+//
+// Arithmetic over decimals PostgreSQL holds with all of their 28 digits (Widths)
+// is computed so also where no text reads it, since it has more digits than a
+// decimal is read with; where it cannot be, it is kept.
 internal sealed class Decimals : ExpressionVisitor
 {
     // How often a value may be repeated: PostgreSQL plans a few hundred of a
@@ -37,23 +41,40 @@ internal sealed class Decimals : ExpressionVisitor
 
     private readonly Origins _origins;
 
+    private readonly Widths _widths;
+
     private readonly Dictionary<Expression, Digits> _grades = [];
+
+    // The arithmetic and the texts written so far, and how often each repeats
+    // what it reads.
+    private readonly Dictionary<Expression, int> _written = [];
+
+    // The roundings written otherwise than the interpreter wrote them, each with
+    // the rounding it was, which a text computes.
+    private readonly Dictionary<Expression, Expression> _roundings = [];
 
     // The aggregates the texts written in the lambda being visited read, which
     // the tree did not hold.
     private List<Expression> _aggregates = [];
 
-    private Decimals(Origins origins)
+    // Whether what is being computed is arithmetic, and no text.
+    private bool _fitting;
+
+    private Decimals(Expression tree)
     {
-        _origins = origins;
+        _origins = Origins.In(tree);
+        _widths = new Widths(_origins, tree);
     }
 
     // How PostgreSQL's value of an expression stands to the specification's: the
-    // same, exact and to be rounded once, or neither.
+    // same, exact and to be rounded once, a statistic or the average of a window,
+    // rounded once from values PostgreSQL may hold exactly, or neither.
+    // Arithmetic takes the third as it is; a text does not.
     private enum Digits
     {
         Same,
         Exact,
+        Given,
         Other,
     }
 
@@ -63,7 +84,7 @@ internal sealed class Decimals : ExpressionVisitor
 
     public static Expression Written(Expression tree)
     {
-        return new Decimals(Origins.In(tree)).Visit(tree);
+        return new Decimals(tree).Visit(tree);
     }
 
     protected override Expression VisitLambda<T>(Expression<T> node)
@@ -82,6 +103,12 @@ internal sealed class Decimals : ExpressionVisitor
     // aggregates only some rows evaluate (Aggregates).
     protected override Expression VisitConditional(ConditionalExpression node)
     {
+        // A rounding this has limited already.
+        if (IsFailure(node.IfFalse))
+        {
+            return node;
+        }
+
         Expression test = Visit(node.Test);
         Expression first = Visit(node.IfTrue);
         int read = _aggregates.Count;
@@ -108,29 +135,162 @@ internal sealed class Decimals : ExpressionVisitor
         return node.Update(test, first, second);
     }
 
+    protected override Expression VisitBinary(BinaryExpression node)
+    {
+        Expression visited = base.VisitBinary(node);
+
+        return Underlying(node.Type) != typeof(decimal)
+            || !IsExact(node.NodeType)
+            || Closed.IsFolded(node)
+                ? visited
+            : IsScaledBack(node) ? Limited((BinaryExpression)visited)
+            : Fitting(node, visited);
+    }
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
-
-        if (
-            node.Method.DeclaringType != typeof(PureQLConversions)
-            || node.Method.Name != nameof(PureQLConversions.AsString)
-            || node.Arguments[0].Type != typeof(decimal)
-            || Closed.IsFolded(node.Arguments[0])
-        )
+        if (IsWritten(node))
         {
-            return call;
+            return node;
         }
 
+        MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
+
+        return Closed.IsFolded(node) ? call
+            : IsSum(node) && Underlying(node.Type) == typeof(decimal)
+                ? Fitting(node, call)
+            : IsRoundingToPlaces(node) ? Trimmed(call)
+            : node.Method.DeclaringType == typeof(PureQLConversions)
+            && node.Method.Name == nameof(PureQLConversions.AsString)
+            && node.Arguments[0].Type == typeof(decimal)
+            && !Closed.IsFolded(node.Arguments[0])
+                ? Written(call)
+            : call;
+    }
+
+    private Expression Written(MethodCallExpression call)
+    {
         int read = _aggregates.Count;
 
         if (Computed(call.Arguments[0]) is { Copies: <= MaxCopies } operand)
         {
-            return Text(operand.Value);
+            Expression text = Text(operand.Value);
+            _written[text] = operand.Copies;
+            return text;
         }
 
         _aggregates.RemoveRange(read, _aggregates.Count - read);
         return call;
+    }
+
+    // A sum, a difference, a product or a sum of rows of operands of 28 digits
+    // (Widths), which numeric gives more digits than a decimal is read with:
+    // computed and rounded as in a text, or, where that cannot be, kept, so that
+    // the query runs in memory.
+    private Expression Fitting(Expression node, Expression visited)
+    {
+        if (!_widths.IsWide(node))
+        {
+            return visited;
+        }
+
+        int read = _aggregates.Count;
+
+        _fitting = true;
+        Computation? computed = Computed(visited);
+        _fitting = false;
+
+        if (computed is not { Copies: <= MaxCopies } rounded)
+        {
+            _aggregates.RemoveRange(read, _aggregates.Count - read);
+            return Aggregates.Marked(visited);
+        }
+
+        _written[rounded.Value] = rounded.Copies;
+        return visited.Type == typeof(decimal)
+            ? rounded.Value
+            : Lifted(visited, rounded, read);
+    }
+
+    // The rounded value, or null where an operand, or the sum of the rows, is.
+    private Expression Lifted(Expression visited, Computation rounded, int read)
+    {
+        IReadOnlyList<Expression> nullable =
+        [
+            .. visited is BinaryExpression operation
+                ? new[] { operation.Left, operation.Right }.Where(operand =>
+                    Nullable.GetUnderlyingType(operand.Type) is not null
+                )
+                : [],
+            .. _aggregates.Skip(read),
+        ];
+
+        _aggregates.RemoveRange(read, _aggregates.Count - read);
+
+        return Expression.Condition(
+            nullable
+                .Select(operand =>
+                    (Expression)
+                        Expression.Equal(operand, Expression.Constant(null, operand.Type))
+                )
+                .Aggregate(Expression.OrElse),
+            Expression.Constant(null, visited.Type),
+            Expression.Convert(rounded.Value, visited.Type)
+        );
+    }
+
+    // round to decimal places given beforehand, without the zeros ROUND fills
+    // them with, which may be more digits than a decimal is read with.
+    private Expression Trimmed(MethodCallExpression rounding)
+    {
+        Expression trimmed = Numbers.WithoutZeros(
+            rounding,
+            Numbers.Fixed(Closed.Value<int>(rounding.Arguments[1]))
+        );
+        _roundings[trimmed] = rounding;
+        return trimmed;
+    }
+
+    // round to a power of ten above 1, Math.Round(value / power, mode) * power,
+    // which fails where it reaches 10^28, as the value is less than half of the
+    // power away from it. Half of 10^28 itself is half to even 0. The check reads
+    // the value without the checks inside it, which fail where it is computed, so
+    // that a rounding of a rounding does not repeat them at every level.
+    private Expression Limited(BinaryExpression rounding)
+    {
+        MethodCallExpression rounded = (MethodCallExpression)rounding.Left;
+        BinaryExpression scaled = (BinaryExpression)rounded.Arguments[0];
+        Expression operand = new Replaced(_roundings).Visit(scaled.Left)!;
+        Expression within = Shape.Of(
+            (decimal value, decimal power) =>
+                (Math.Abs(value) * 2m) + power < 20000000000000000000000000000m,
+            operand,
+            scaled.Right
+        );
+
+        if (rounded.Arguments[1] is ConstantExpression { Value: MidpointRounding.ToEven })
+        {
+            within = Expression.OrElse(
+                within,
+                Shape.Of(
+                    (decimal value, decimal power) =>
+                        power == 10000000000000000000000000000m
+                        && Math.Abs(value) == 5000000000000000000000000000m,
+                    operand,
+                    scaled.Right
+                )
+            );
+        }
+
+        Expression<Func<string, decimal>> failure = text =>
+            decimal.Parse(text, NumberStyles.Number, Invariant);
+        Expression limited = Expression.Condition(
+            within,
+            rounding,
+            Shape.Of(failure, Expression.Constant(TooLarge))
+        );
+        _roundings[limited] = rounding;
+        return limited;
     }
 
     // Written with 28 decimal places, so that there is a point, at which the
@@ -151,6 +311,14 @@ internal sealed class Decimals : ExpressionVisitor
     // The computation of the specification's value of an operand, or null where
     // there is none.
     private Computation? Computed(Expression value)
+    {
+        return _written.TryGetValue(value, out int copies)
+                ? new Computation(value, copies)
+            : _roundings.TryGetValue(value, out Expression? rounding) ? Computed(rounding)
+            : Operand(value);
+    }
+
+    private Computation? Operand(Expression value)
     {
         return value switch
         {
@@ -198,10 +366,11 @@ internal sealed class Decimals : ExpressionVisitor
     {
         Digits digits = Grade(value);
 
-        return digits == Digits.Other ? null
-            : digits == Digits.Exact ? Rounded(new Computation(Required(value), 1))
+        return digits == Digits.Other || (digits == Digits.Given && !_fitting) ? null
+            : digits != Digits.Same && !_origins.Of(value).All(IsGiven)
+                ? Rounded(new Computation(Required(value), 1))
             : _origins.Of(value).Any(IsCell) ? Cell(value)
-            : new Computation(Required(value), 1);
+            : new Computation(Required(value), Math.Max(1, Repeated.In(value, _written)));
     }
 
     // A cell as the interpreter reads it: a double precision column may hold more
@@ -214,7 +383,7 @@ internal sealed class Decimals : ExpressionVisitor
     {
         return new Computation(
             Shape.Of(
-                (decimal cell) =>
+                (decimal cell, int places) =>
                     Math.Round(
                         cell
                             + (
@@ -223,10 +392,11 @@ internal sealed class Decimals : ExpressionVisitor
                                     - Unit
                                 ) * Unit
                             ),
-                        28,
+                        places,
                         MidpointRounding.AwayFromZero
                     ),
-                Required(value)
+                Required(value),
+                Numbers.Fixed(28)
             ),
             2
         );
@@ -273,20 +443,14 @@ internal sealed class Decimals : ExpressionVisitor
             return null;
         }
 
-        Expression given =
-            selector.Body.Type == typeof(decimal?)
-                ? selector.Body
-                : Expression.Convert(selector.Body, typeof(decimal?));
         Expression missing = Expression.Constant(null, typeof(decimal?));
+        Expression? isMissing = IsMissing(selector.Body);
+        Expression given = Expression.Convert(term.Value, typeof(decimal?));
         Expression sum = Aggregate(
             aggregate,
             nameof(Queryable.Sum),
             selector,
-            Expression.Condition(
-                Expression.Equal(given, missing),
-                missing,
-                Expression.Convert(term.Value, typeof(decimal?))
-            )
+            isMissing is null ? given : Expression.Condition(isMissing, missing, given)
         );
         Computation exact = new(Required(sum), term.Copies);
         _aggregates.Add(sum);
@@ -301,7 +465,7 @@ internal sealed class Decimals : ExpressionVisitor
                 aggregate,
                 nameof(Queryable.LongCount),
                 selector,
-                Expression.NotEqual(given, missing)
+                isMissing is null ? Expression.Constant(true) : Expression.Not(isMissing)
             ),
             typeof(long?)
         );
@@ -311,6 +475,20 @@ internal sealed class Decimals : ExpressionVisitor
             exact,
             new Computation(Expression.Convert(Required(count), typeof(decimal)), 1)
         );
+    }
+
+    // Whether a term is null, or null of one that cannot be: a lifted operation
+    // is where its check says.
+    private static Expression? IsMissing(Expression term)
+    {
+        return Nullable.GetUnderlyingType(term.Type) is null ? null
+            : term is ConditionalExpression operation
+            && operation.IfFalse
+                is UnaryExpression { NodeType: ExpressionType.Convert } value
+            && value.Operand.Type == typeof(decimal)
+            && Aggregates.IsLifted(operation)
+                ? operation.Test
+            : Expression.Equal(term, Expression.Constant(null, term.Type));
     }
 
     // Another aggregate of the same rows.
@@ -386,14 +564,15 @@ internal sealed class Decimals : ExpressionVisitor
             divisor,
             power
         ) => (dividend * power) + (Math.Sign(dividend) * Math.Abs(divisor) * 0.5m);
-        Expression<Func<decimal, decimal, decimal, decimal>> quotient = (
+        Expression<Func<decimal, decimal, decimal, int, decimal>> quotient = (
             numerator,
             divisor,
-            power
+            power,
+            places
         ) =>
             Math.Round(
                 (numerator - (numerator % divisor)) / divisor / power,
-                28,
+                places,
                 MidpointRounding.AwayFromZero
             );
 
@@ -401,7 +580,7 @@ internal sealed class Decimals : ExpressionVisitor
         Expression numerator = Shape.Of(units, left.Value, right.Value, power);
 
         return new Computation(
-            Shape.Of(quotient, numerator, right.Value, power),
+            Shape.Of(quotient, numerator, right.Value, power, Numbers.Fixed(28)),
             (11 * left.Copies) + (13 * right.Copies)
         );
     }
@@ -421,7 +600,14 @@ internal sealed class Decimals : ExpressionVisitor
     {
         return value switch
         {
+            _ when _written.ContainsKey(value) => Digits.Same,
             ConstantExpression or DefaultExpression => Digits.Same,
+            // A ratio, which a window function rounds as the specification does.
+            MemberExpression
+            {
+                Member.Name: nameof(PureQLWindow<>.PercentRank)
+                    or nameof(PureQLWindow<>.CumulativeDistribution)
+            } => Digits.Same,
             UnaryExpression { NodeType: ExpressionType.Convert } conversion => Underlying(
                 conversion.Operand.Type
             ) == typeof(long)
@@ -435,6 +621,12 @@ internal sealed class Decimals : ExpressionVisitor
             } operation => Exactly(Grade(operation.Left), Grade(operation.Right)),
             MethodCallExpression call when IsSum(call) => Exactly(Terms(call)),
             MethodCallExpression call when IsElement(call) => Terms(call),
+            MethodCallExpression call when IsGiven(call) => Given(
+                (Widths.IsStatistic(call) ? call.Arguments[0] : call)
+                    is MethodCallExpression { Arguments.Count: 2 } rows
+                    ? rows.Arguments[1]
+                    : null
+            ),
             MethodCallExpression call when IsRounding(call) => Grade(call.Arguments[0])
             == Digits.Same
                 ? Digits.Same
@@ -448,6 +640,19 @@ internal sealed class Decimals : ExpressionVisitor
                 : Digits.Other,
             _ => Digits.Other,
         };
+    }
+
+    // The values a statistic, rows.Select(row => value or (value, value)), or
+    // an average of a window reads are not computed otherwise.
+    private Digits Given(Expression? values)
+    {
+        return
+            Origins.Lambda(values ?? Expression.Empty())?.Body is Expression value
+            && (value is NewExpression pair ? pair.Arguments : [value]).All(operand =>
+                Grade(operand) != Digits.Other
+            )
+            ? Digits.Given
+            : Digits.Other;
     }
 
     private Digits Terms(MethodCallExpression call)
@@ -465,8 +670,10 @@ internal sealed class Decimals : ExpressionVisitor
 
     private static Digits Exactly(params Digits[] operands)
     {
-        return operands.All(operand => operand == Digits.Same)
-            ? Digits.Exact
+        Digits largest = operands.Max();
+
+        return largest == Digits.Same ? Digits.Exact
+            : largest is Digits.Given ? Digits.Given
             : Digits.Other;
     }
 
@@ -474,6 +681,85 @@ internal sealed class Decimals : ExpressionVisitor
     private static bool IsCell(Expression value)
     {
         return value is MethodCallExpression { Method.Name: nameof(decimal.Parse) };
+    }
+
+    // What this has written already, in a tree that is rewritten twice: a value
+    // rounded to its places, one without the zeros after them, a text, or a value
+    // that is kept.
+    private static bool IsWritten(MethodCallExpression call)
+    {
+        return Aggregates.IsKept(call)
+            || (
+                call.Method.Name == nameof(Math.Round)
+                && call.Arguments.Count == 3
+                && call.Arguments[1] is ConditionalExpression places
+                && IsFailure(places.IfFalse)
+            )
+            || (
+                call.Method.Name == nameof(decimal.Parse)
+                && call.Type == typeof(decimal)
+                && call.Arguments[0] is MethodCallExpression number
+                && IsRoundedText(number)
+            )
+            || IsRoundedText(call);
+    }
+
+    // The text of a rounded decimal, without its last zeros and its point.
+    private static bool IsRoundedText(MethodCallExpression text)
+    {
+        return text.Method.Name == nameof(string.TrimEnd)
+            && text.Object is MethodCallExpression trimmed
+            && (
+                IsRoundedText(trimmed)
+                || (
+                    trimmed.Method.Name == nameof(ToString)
+                    && trimmed.Object
+                        is MethodCallExpression { Method.Name: nameof(Math.Round) }
+                )
+            );
+    }
+
+    private static bool IsFailure(Expression value)
+    {
+        return value is MethodCallExpression call
+            && call.Method.Name == nameof(decimal.Parse)
+            && call.Arguments[0] is ConstantExpression { Value: TooLarge };
+    }
+
+    // round to decimal places given beforehand, above 0; not one of a rounding
+    // this package writes (Numbers.Fixed).
+    private static bool IsRoundingToPlaces(MethodCallExpression call)
+    {
+        return call.Method.DeclaringType == typeof(Math)
+            && call.Method.Name == nameof(Math.Round)
+            && call.Type == typeof(decimal)
+            && call.Arguments.Count == 3
+            && call.Arguments[1]
+                is not UnaryExpression { Operand: ConstantExpression { Value: int } }
+            && Closed.TryValue(call.Arguments[1], out int places)
+            && places > 0;
+    }
+
+    // Math.Round(value / power, mode) * power, as the interpreter writes round to
+    // digits below 0.
+    private static bool IsScaledBack(BinaryExpression operation)
+    {
+        return operation.NodeType == ExpressionType.Multiply
+            && operation.Left is MethodCallExpression rounded
+            && rounded.Method.DeclaringType == typeof(Math)
+            && rounded.Method.Name == nameof(Math.Round)
+            && rounded.Arguments.Count == 2
+            && rounded.Arguments[0]
+                is BinaryExpression { NodeType: ExpressionType.Divide };
+    }
+
+    // The operations whose result numeric holds exactly.
+    private static bool IsExact(ExpressionType operation)
+    {
+        return operation
+            is ExpressionType.Add
+                or ExpressionType.Subtract
+                or ExpressionType.Multiply;
     }
 
     // abs, and round to a number of decimal places that is a constant: a decimal
@@ -502,6 +788,22 @@ internal sealed class Decimals : ExpressionVisitor
         return call.Method.Name == nameof(Queryable.Average)
             && call.Type != typeof(double)
             && IsLinq(call);
+    }
+
+    // What is written as one quotient rounded once: a statistic (Statistics), and
+    // the average of a window's rows (Means).
+    private static bool IsGiven(Expression value)
+    {
+        return value is MethodCallExpression call
+            && (
+                Widths.IsStatistic(call)
+                || (
+                    IsAverage(call)
+                    && call.Arguments[0] is MemberExpression rows
+                    && rows.Member.Name == nameof(PureQLWindow<>.Rows)
+                    && rows.Member.DeclaringType?.Name == typeof(PureQLWindow<>).Name
+                )
+            );
     }
 
     // The aggregates that give the value of a row.
@@ -533,5 +835,49 @@ internal sealed class Decimals : ExpressionVisitor
     private static Type Underlying(Type type)
     {
         return Nullable.GetUnderlyingType(type) ?? type;
+    }
+
+    // An expression with others in the place of some of its parts.
+    private sealed class Replaced(IReadOnlyDictionary<Expression, Expression> parts)
+        : ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node)
+        {
+            return node is not null && parts.TryGetValue(node, out Expression? part)
+                ? Visit(part)
+                : base.Visit(node);
+        }
+    }
+
+    // How often a value repeats what the texts of decimals inside it read:
+    // asDecimal reads its text again for every rule of the spelling of a decimal
+    // (Spelling.Decimal), and to cast it.
+    private sealed class Repeated(IReadOnlyDictionary<Expression, int> written)
+        : ExpressionVisitor
+    {
+        private const int Spelled = 20;
+
+        private int _copies;
+
+        public static int In(
+            Expression value,
+            IReadOnlyDictionary<Expression, int> written
+        )
+        {
+            Repeated repeated = new(written);
+            _ = repeated.Visit(value);
+            return repeated._copies;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is not null && written.TryGetValue(node, out int copies))
+            {
+                _copies = Math.Min(MaxCopies + 1, _copies + (Spelled * copies));
+                return node;
+            }
+
+            return base.Visit(node);
+        }
     }
 }
