@@ -97,7 +97,6 @@ public sealed class TranslatedSampleTests(PostgreSqlDatabase database)
         "PaddingAndJoiningInATotalQuery",
         "PaddingAndJoiningQuery",
         "PartsLiftedOverEveryPartQuery",
-        "PathCountsPerDepthQuery",
         "PriceStatisticsPerProductQuery",
         "RegularExpressionDialectQuery",
         "RegularExpressionsInATotalQuery",
