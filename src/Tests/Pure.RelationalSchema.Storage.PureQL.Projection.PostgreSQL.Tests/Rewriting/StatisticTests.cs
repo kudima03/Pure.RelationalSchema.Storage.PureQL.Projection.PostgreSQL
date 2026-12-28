@@ -9,7 +9,8 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL.Tests.Rewri
 // left as it is.
 public sealed class StatisticTests
 {
-    private const string X = "Math.Round(value.Value, 28, MidpointRounding.AwayFromZero)";
+    private const string X =
+        "Math.Round(value.Value, (int)28, MidpointRounding.AwayFromZero)";
 
     private static readonly IQueryable<decimal?> Rows = Array
         .Empty<decimal?>()

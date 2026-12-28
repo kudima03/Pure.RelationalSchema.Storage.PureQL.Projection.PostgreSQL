@@ -200,7 +200,7 @@ internal sealed class Moments
         return Expression.Call(
             Round,
             Expression.Property(operand, nameof(Nullable<>.Value)),
-            Expression.Constant(Places),
+            Numbers.Fixed(Places),
             Expression.Constant(MidpointRounding.AwayFromZero)
         );
     }

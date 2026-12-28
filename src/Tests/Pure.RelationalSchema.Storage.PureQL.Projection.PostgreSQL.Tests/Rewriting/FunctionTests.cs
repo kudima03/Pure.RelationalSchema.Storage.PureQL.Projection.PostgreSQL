@@ -39,11 +39,11 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLMath.Round(v.Decimal, 2L, MidpointRounding.AwayFromZero),
-                "(object)Math.Round(v.Decimal, 2, MidpointRounding.AwayFromZero)"
+                "(object)Decimal.Parse(Math.Round(v.Decimal, 2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, Bound.Digits, Bound.Mode),
-                "(object)Math.Round(v.Decimal, 2, MidpointRounding.ToEven)"
+                "(object)Decimal.Parse(Math.Round(Math.Round(v.Decimal, 2, MidpointRounding.ToEven), (int)2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
             },
             {
                 v => PureQLMath.Round(v.Decimal, -2L, MidpointRounding.AwayFromZero),
@@ -63,7 +63,7 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, 2L),
-                "(object)(v.Decimal - (v.Decimal % 0.01m))"
+                "(object)Decimal.Parse(Math.Round((v.Decimal - (v.Decimal % 0.01m)), (int)2, MidpointRounding.AwayFromZero).ToString().TrimEnd('0'), NumberStyles.Number, CultureInfo.InvariantCulture)"
             },
             {
                 v => PureQLMath.Truncate(v.Decimal, -2L),
@@ -101,7 +101,7 @@ public sealed class FunctionTests
             },
             {
                 v => PureQLTime.TimeFromParts(v.Integer, v.Other2, v.Decimal),
-                "(object)new TimeOnly(checked((int)v.Integer), (((v.Decimal >= 0m) && (Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) < 60m)) ? checked((int)v.Other2) : -1)).Add(TimeSpan.FromTicks((long)(Math.Round(v.Decimal, 6, MidpointRounding.AwayFromZero) * 10000000m)))"
+                "(object)new TimeOnly(checked((int)v.Integer), (((v.Decimal >= 0m) && (Math.Round(v.Decimal, (int)6, MidpointRounding.AwayFromZero) < 60m)) ? checked((int)v.Other2) : -1)).Add(TimeSpan.FromTicks((long)(Math.Round(v.Decimal, (int)6, MidpointRounding.AwayFromZero) * 10000000m)))"
             },
             {
                 v => PureQLTime.Microsecond(v.Time),

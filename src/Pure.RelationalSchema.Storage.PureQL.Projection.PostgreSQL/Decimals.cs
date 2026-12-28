@@ -39,13 +39,17 @@ internal sealed class Decimals : ExpressionVisitor
 
     private readonly Dictionary<Expression, Digits> _grades = [];
 
+    // The roundings written otherwise than the interpreter wrote them, each with
+    // the rounding it was, which a text computes.
+    private readonly Dictionary<Expression, Expression> _roundings = [];
+
     // The aggregates the texts written in the lambda being visited read, which
     // the tree did not hold.
     private List<Expression> _aggregates = [];
 
-    private Decimals(Origins origins)
+    private Decimals(Expression tree)
     {
-        _origins = origins;
+        _origins = Origins.In(tree);
     }
 
     // How PostgreSQL's value of an expression stands to the specification's: the
@@ -63,7 +67,7 @@ internal sealed class Decimals : ExpressionVisitor
 
     public static Expression Written(Expression tree)
     {
-        return new Decimals(Origins.In(tree)).Visit(tree);
+        return new Decimals(tree).Visit(tree);
     }
 
     protected override Expression VisitLambda<T>(Expression<T> node)
@@ -110,18 +114,25 @@ internal sealed class Decimals : ExpressionVisitor
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
-
-        if (
-            node.Method.DeclaringType != typeof(PureQLConversions)
-            || node.Method.Name != nameof(PureQLConversions.AsString)
-            || node.Arguments[0].Type != typeof(decimal)
-            || Closed.IsFolded(node.Arguments[0])
-        )
+        if (IsWritten(node))
         {
-            return call;
+            return node;
         }
 
+        MethodCallExpression call = (MethodCallExpression)base.VisitMethodCall(node);
+
+        return Closed.IsFolded(node) ? call
+            : IsRoundingToPlaces(node) ? Trimmed(call)
+            : node.Method.DeclaringType == typeof(PureQLConversions)
+            && node.Method.Name == nameof(PureQLConversions.AsString)
+            && node.Arguments[0].Type == typeof(decimal)
+            && !Closed.IsFolded(node.Arguments[0])
+                ? Written(call)
+            : call;
+    }
+
+    private Expression Written(MethodCallExpression call)
+    {
         int read = _aggregates.Count;
 
         if (Computed(call.Arguments[0]) is { Copies: <= MaxCopies } operand)
@@ -131,6 +142,18 @@ internal sealed class Decimals : ExpressionVisitor
 
         _aggregates.RemoveRange(read, _aggregates.Count - read);
         return call;
+    }
+
+    // round to decimal places given beforehand, without the zeros ROUND fills
+    // them with, which may be more digits than a decimal is read with.
+    private Expression Trimmed(MethodCallExpression rounding)
+    {
+        Expression trimmed = Numbers.WithoutZeros(
+            rounding,
+            Numbers.Fixed(Closed.Value<int>(rounding.Arguments[1]))
+        );
+        _roundings[trimmed] = rounding;
+        return trimmed;
     }
 
     // Written with 28 decimal places, so that there is a point, at which the
@@ -151,6 +174,13 @@ internal sealed class Decimals : ExpressionVisitor
     // The computation of the specification's value of an operand, or null where
     // there is none.
     private Computation? Computed(Expression value)
+    {
+        return Operand(
+            _roundings.TryGetValue(value, out Expression? rounding) ? rounding : value
+        );
+    }
+
+    private Computation? Operand(Expression value)
     {
         return value switch
         {
@@ -214,7 +244,7 @@ internal sealed class Decimals : ExpressionVisitor
     {
         return new Computation(
             Shape.Of(
-                (decimal cell) =>
+                (decimal cell, int places) =>
                     Math.Round(
                         cell
                             + (
@@ -223,10 +253,11 @@ internal sealed class Decimals : ExpressionVisitor
                                     - Unit
                                 ) * Unit
                             ),
-                        28,
+                        places,
                         MidpointRounding.AwayFromZero
                     ),
-                Required(value)
+                Required(value),
+                Numbers.Fixed(28)
             ),
             2
         );
@@ -386,14 +417,15 @@ internal sealed class Decimals : ExpressionVisitor
             divisor,
             power
         ) => (dividend * power) + (Math.Sign(dividend) * Math.Abs(divisor) * 0.5m);
-        Expression<Func<decimal, decimal, decimal, decimal>> quotient = (
+        Expression<Func<decimal, decimal, decimal, int, decimal>> quotient = (
             numerator,
             divisor,
-            power
+            power,
+            places
         ) =>
             Math.Round(
                 (numerator - (numerator % divisor)) / divisor / power,
-                28,
+                places,
                 MidpointRounding.AwayFromZero
             );
 
@@ -401,7 +433,7 @@ internal sealed class Decimals : ExpressionVisitor
         Expression numerator = Shape.Of(units, left.Value, right.Value, power);
 
         return new Computation(
-            Shape.Of(quotient, numerator, right.Value, power),
+            Shape.Of(quotient, numerator, right.Value, power, Numbers.Fixed(28)),
             (11 * left.Copies) + (13 * right.Copies)
         );
     }
@@ -474,6 +506,48 @@ internal sealed class Decimals : ExpressionVisitor
     private static bool IsCell(Expression value)
     {
         return value is MethodCallExpression { Method.Name: nameof(decimal.Parse) };
+    }
+
+    // What this has written already, in a tree that is rewritten twice: a rounded
+    // value without the zeros after it, or a text.
+    private static bool IsWritten(MethodCallExpression call)
+    {
+        return IsRoundedText(call)
+            || (
+                call.Method.Name == nameof(decimal.Parse)
+                && call.Type == typeof(decimal)
+                && call.Arguments[0] is MethodCallExpression number
+                && IsRoundedText(number)
+            );
+    }
+
+    // The text of a rounded decimal, without its last zeros and its point.
+    private static bool IsRoundedText(MethodCallExpression text)
+    {
+        return text.Method.Name == nameof(string.TrimEnd)
+            && text.Object is MethodCallExpression trimmed
+            && (
+                IsRoundedText(trimmed)
+                || (
+                    trimmed.Method.Name == nameof(ToString)
+                    && trimmed.Object
+                        is MethodCallExpression { Method.Name: nameof(Math.Round) }
+                )
+            );
+    }
+
+    // round to decimal places given beforehand, above 0; not one of a rounding
+    // this package writes (Numbers.Fixed).
+    private static bool IsRoundingToPlaces(MethodCallExpression call)
+    {
+        return call.Method.DeclaringType == typeof(Math)
+            && call.Method.Name == nameof(Math.Round)
+            && call.Type == typeof(decimal)
+            && call.Arguments.Count == 3
+            && call.Arguments[1]
+                is not UnaryExpression { Operand: ConstantExpression { Value: int } }
+            && Closed.TryValue(call.Arguments[1], out int places)
+            && places > 0;
     }
 
     // abs, and round to a number of decimal places that is a constant: a decimal
