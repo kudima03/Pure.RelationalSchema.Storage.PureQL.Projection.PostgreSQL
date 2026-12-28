@@ -37,6 +37,10 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 | Recursive subqueries (`PureQLRecursion.Recursive`) | `PostgreSqlRecursion.WithRecursive` with the same `maxDepth`: a deeper row fails the statement |
 | The order and the comparison of strings (`StringComparer.Ordinal` and `string.CompareOrdinal` in a tree, which the interpreter means by code point) | `PostgreSqlCollation.C`: `COLLATE "C"`, the order of code points, where the translator takes the two for the order of UTF-16 code units |
 | `length`, `position`, `replace` | `LENGTH`, `STRPOS`, `REPLACE`, in code points |
+| `substring`, `position` with a start | `SUBSTRING`, and `STRPOS` in the `SUBSTRING` from the start on; a start below 1 or a negative length, which PostgreSQL would count into the string, fails the statement when a row computes it |
+| `trim`, `trimStart`, `trimEnd` of removables that are literals or parameters of one code point each | `BTRIM`, `LTRIM`, `RTRIM` |
+| `concatWith` | each value that is not null after a separator, joined with `\|\|`, less the first separator |
+| `padStart`, `padEnd` to a literal or parameter `length` up to 1000, with a `fill` that reads no row | the padding written in the statement, as much of it as the operand is short of: `SUBSTRING('00000', 1, GREATEST(5 - LENGTH(x), 0)) \|\| x` |
 | `asString` of an `integer` or a `uuid` | `CAST(... AS text)` |
 | `modulo`, `integerDivide` | numeric `%`, exact, and an exact division of a multiple |
 | `round`, `truncate` with literal or parameter `digits` | `ROUND` to the places (scaled by a power of ten below 0), the operand less its remainder |
@@ -51,13 +55,13 @@ Left in memory on purpose, as PostgreSQL computes them otherwise:
 - a window whose derived columns would share their first 63 characters (PostgreSQL's identifier limit), as many nested windows reach;
 - a window read lazily (in a branch of `if`, in an operand of `coalesce`, `and` or `or` after the first) that aggregates, or takes `previous` or `next` of, what may fail (arithmetic, a function): PostgreSQL computes a window function for every row, also for the rows that do not evaluate it, where the specification raises an error only if an operation is evaluated;
 - likewise an aggregate read lazily whose selector or predicate may fail, where it is over all rows (`over: "all"`, a total query) or the condition reads an aggregate (`if(greaterThan(count(), 1), sum(...), 0)`), unless the same aggregate is computed where every group or row evaluates it; and `first` or `last` whose selector reads a subquery;
-- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), `trim`, `substring`, `position` with a start, `splitPart`, `padStart`, `padEnd`, `repeat`, `reverse`, `concatWith`;
+- `upper`, `lower`, `foldCase`, `removeDiacritics` (PostgreSQL maps case by its collation), the regular expressions (another dialect), and what the translator has no shape for: `splitPart`, `repeat`, `reverse`, `padStart` and `padEnd` to a computed length or with a computed fill, and `trim` of a computed removable or of one of several code points (`BTRIM` takes a set of characters, not strings);
 - `asString` of a `decimal`, `boolean`, `date`, `time` or `datetime`, and every reading of text (`as...`, `tryAs...`), whose casts accept spellings the specification rejects;
 - powers, roots, logarithms and trigonometry (correctly rounded to 28 digits in the specification);
 - `round` and `truncate` with computed `digits` or a `digits` parameter bound to null, the parts and periods of a time zone, the ISO week, months between, the month arithmetic of a zone, dates and times from parts;
 - a recursive subquery with a `maxDepth` below 1, which the interpreter fails whatever its rows, and a window or a recursion whose frame, buckets, offset or depth reads a row, or a window whose lambdas are not written in place (hand-written LINQ only).
 
-Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 148 through this dataset.
+Over the 386 samples of `PureQL.CSharp.Model.Samples` 0.1.0-preview.5.0.0, stored in PostgreSQL, the provider 0.1.0-preview.1.0.0 refuses 187 on its own and 145 through this dataset.
 
 ## Known gaps
 
