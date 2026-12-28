@@ -184,17 +184,18 @@ internal sealed class Origins : ExpressionVisitor
         };
     }
 
-    // A member of a value: the value of a nullable, the row of a window, an
-    // item of a constructed tuple (Item1 to Item7, then Rest), the key of a
-    // group, or a null of a row that is missing.
+    // A member of a value: the value of a nullable, the row of a window (its
+    // other members, a rank, are computed there), an item of a constructed
+    // tuple (Item1 to Item7, then Rest), the key of a group, or a null of a row
+    // that is missing.
     private IEnumerable<Expression> Member(Expression owner, MemberExpression member)
     {
         string name = member.Member.Name;
 
-        return
-            Nullable.GetUnderlyingType(owner.Type) is not null
+        return Nullable.GetUnderlyingType(owner.Type) is not null
             || (IsWindow(owner.Type) && name == nameof(PureQLWindow<>.Row))
-            ? Of(owner)
+                ? Of(owner)
+            : IsWindow(owner.Type) ? [member]
             : Of(owner)
                 .SelectMany(origin =>
                     origin switch

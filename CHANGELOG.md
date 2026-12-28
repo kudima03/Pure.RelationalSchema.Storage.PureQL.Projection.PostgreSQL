@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `round` and `truncate` of a decimal to literal or parameter `digits` above 0 are read where the value has many digits before the point: `round(12345678901234.56789012345678, 16)` failed with an `OverflowException` or an `IndexOutOfRangeException`, as the places PostgreSQL fills with zeros are more digits than a decimal is read with.
 - `round` of a decimal to literal or parameter `digits` below 0 fails where the result reaches 10^28, as the specification does: `round(9999999999999999999999999999, -1)`, compared in a filter, was 10^28.
 - `asString` of a decimal read from the text of another (`asString(average(asDecimal(asString(divide(id, 3)))))`) runs in memory where the statement would repeat a value more than 150 times, also inside the inner text: PostgreSQL took longer than the timeout of the command, and the query failed.
+- Arithmetic over `percentRank` and `cumulativeDistribution` (`add(100, percentRank())`) is rounded to 28 digits in PostgreSQL, also over the columns of a subquery, and runs in memory where that would repeat a value more than 150 times: a sum or a product of a ratio of 28 places failed with an `OverflowException` when it was read. `asString` of one runs in PostgreSQL, where it failed with a `FormatException`.
 
 ## [0.1.0-preview.1.0.0] - 2026-12-21
 

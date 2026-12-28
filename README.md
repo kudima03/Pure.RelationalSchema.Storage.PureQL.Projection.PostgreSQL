@@ -27,7 +27,7 @@ Only what PostgreSQL computes exactly as the specification's **Semantics** is re
 |---|---|
 | Window functions (`PureQLWindows.Over`) | `PostgreSqlWindows.Over`: `OVER (PARTITION BY ... ORDER BY ... frame)`, nulls first ascending, strings by code point, peers by every sort key |
 | `rowNumber`, `rank`, `denseRank`, `ntile` | `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `NTILE` |
-| `percentRank`, `cumulativeDistribution` | `RANK`, `CUME_DIST` and `COUNT` of the partition, divided in exact integer arithmetic and rounded once to 28 places |
+| `percentRank`, `cumulativeDistribution` | `RANK`, `CUME_DIST` and `COUNT` of the partition, divided in exact integer arithmetic and rounded once to 28 places; a sum, a difference or a product of one is rounded to 28 digits too |
 | `previous`, `next` (offset, default) | `LAG`, `LEAD`, the default read in the current row for a missing row only |
 | `count`, `sum`, `min`, `max`, `any`, `all` over a window | window aggregates, a predicate as `FILTER` |
 | `average` over a window, also of dates and times | `SUM` and `COUNT` of the values over the window, divided in exact arithmetic and rounded once, half away from zero, to 28 digits |
