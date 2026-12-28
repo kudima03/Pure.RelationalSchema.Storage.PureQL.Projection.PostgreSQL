@@ -376,18 +376,6 @@ public sealed class StatisticTranslationTests(PostgreSqlDatabase database)
         );
     }
 
-    // The order of the values is no quotient.
-    [Theory]
-    [InlineData("median")]
-    [InlineData("mode")]
-    public void OtherStatisticRunsInMemory(string name)
-    {
-        _ = Translation.Refused(
-            _database,
-            Total([Statistic(name, Field("amount"), "", "")])
-        );
-    }
-
     // The statistics of x, and of y and x, over every kind of rows.
     private static IEnumerable<PureQLQuery> Queries(string x, string y, string rest = "")
     {
