@@ -220,6 +220,41 @@ public sealed class FunctionContextTranslationTests(PostgreSqlDatabase database)
                     Unary("startOfQuarter", "date", Col(s, "day", o))
                 )
         ),
+        ["asString(amount)"] = new(
+            "string",
+            "\"2.25\"",
+            (s, o) => AsString(Col(s, "amount", o))
+        ),
+        ["asString(day)"] = new(
+            "string",
+            "\"2024-01-01\"",
+            (s, o) => AsString(Col(s, "day", o))
+        ),
+        ["asString(clock)"] = new(
+            "string",
+            "\"05:00:00.000001\"",
+            (s, o) => AsString(Col(s, "clock", o))
+        ),
+        ["asString(startOfMinute(at))"] = new(
+            "string",
+            "\"2024-01-31T10:00:00Z\"",
+            (s, o) => AsString(Unary("startOfMinute", "datetime", Col(s, "at", o)))
+        ),
+        ["asDecimal(asString(amount))"] = new(
+            "decimal",
+            "\"2.25\"",
+            (s, o) => Unary("asDecimal", "decimal", AsString(Col(s, "amount", o)))
+        ),
+        ["asDate(asString(day))"] = new(
+            "date",
+            "\"2024-01-01\"",
+            (s, o) => Unary("asDate", "date", AsString(Col(s, "day", o)))
+        ),
+        ["asInteger(asString(n))"] = new(
+            "integer",
+            "5",
+            (s, o) => Unary("asInteger", "integer", AsString(Col(s, "n", o)))
+        ),
         ["asString(modulo(length(label), 2))"] = new(
             "string",
             "\"1\"",

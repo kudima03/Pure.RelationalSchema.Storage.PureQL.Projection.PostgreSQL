@@ -57,13 +57,13 @@ public sealed class TextFunctionTests
             },
             {
                 v => PureQLText.Trim(v.Text, new[] { " ", "", Bound.Emoji }),
-                "v.Text.Trim(new[] {  , \uD83D, \uDE00 })"
+                "v.Text.Trim(new[] { ' ', '\uD83D', '\uDE00' })"
             },
             {
                 v => PureQLText.TrimStart(v.Text, Blanks),
-                "v.Text.TrimStart(new[] {  , \t })"
+                "v.Text.TrimStart(new[] { ' ', '\t' })"
             },
-            { v => PureQLText.TrimEnd(v.Text, Zero), "v.Text.TrimEnd(new[] { 0 })" },
+            { v => PureQLText.TrimEnd(v.Text, Zero), "v.Text.TrimEnd(new[] { '0' })" },
             { v => PureQLText.TrimEnd(v.Text, Nothing), "v.Text" },
             {
                 v => PureQLText.ConcatWith(", ", new[] { v.Text, null, "x", v.Other }),
