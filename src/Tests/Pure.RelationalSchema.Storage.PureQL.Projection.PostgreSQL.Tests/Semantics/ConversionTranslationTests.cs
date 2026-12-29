@@ -327,6 +327,112 @@ public sealed class ConversionTranslationTests(ConversionDatabase database)
         );
     }
 
+    // The statement fails only for the rows that read the cell. In memory the scan reads
+    // the fields of a query for every row, so there it fails.
+    [Theory]
+    [InlineData("value")]
+    [InlineData("single")]
+    public void CellNoDecimalHoldsIsLeftWhereItIsNotRead(string field)
+    {
+        string id = Source("b.doubles", "id", "integer");
+        string value = Op(
+            "if",
+            "decimal",
+            false,
+            ("condition", Compare("lessThan", id, Integer("0"))),
+            ("then", Source("b.doubles", field, "decimal")),
+            ("else", Literal("decimal", "\"1\""))
+        );
+
+        PureQLProjection actual = new(
+            _database.Rewriting,
+            Query(
+                $$"""
+                {
+                  "from": {"entity": "b.doubles"},
+                  "select": [
+                    {"alias": "id", "expression": {{id}}},
+                    {"alias": "v", "expression": {{value}}}
+                  ],
+                  "orderBy": [{"column": "id"}]
+                }
+                """
+            )
+        );
+
+        IReadOnlyList<string> rows = ResultText.Of(actual, true);
+
+        Assert.Equal(
+            LargeDoubles.Beyond.Select((_, index) => $"{index} | 1"),
+            rows.Skip(1)
+        );
+        Assert.Equal(QueryExecution.Translated, actual.Execution);
+    }
+
+    // One reading of a cell is one expression to PostgreSQL in every condition, so
+    // the second join takes the order of the first, whose rows are not sorted again.
+    [Theory]
+    [InlineData("value")]
+    [InlineData("single")]
+    public void JoinsByOneCellShareItsOrder(string field)
+    {
+        string key = Source("a", field, "decimal");
+
+        try
+        {
+            _ = _database.Rewriting;
+            _database.Run("SET enable_hashjoin = off;");
+            _ = Ran(
+                Query(
+                    $$"""
+                    {
+                      "from": {"entity": "d.doubles", "alias": "a"},
+                      "joins": [
+                        {"kind": "inner", "entity": "d.doubles", "alias": "b", "on":
+                          {{Compare("equal", key, Source("b", field, "decimal"))}} },
+                        {"kind": "inner", "entity": "d.doubles", "alias": "c", "on":
+                          {{Compare("equal", key, Source("c", field, "decimal"))}} }
+                      ],
+                      "select": [
+                        {"alias": "id", "expression": {{Source("a", "id", "integer")}}}
+                      ],
+                      "orderBy": [{"column": "id"}]
+                    }
+                    """
+                ),
+                QueryExecution.Translated
+            );
+        }
+        finally
+        {
+            _database.Run("RESET enable_hashjoin;");
+        }
+
+        // The nodes below the sort of the result, each with the one after it.
+        string plan = _database.LastPlan();
+        string[] nodes =
+        [
+            .. plan.Split('\n')
+                .Where(line => line.StartsWith("->", StringComparison.Ordinal)),
+        ];
+
+        Assert.Equal(2, nodes.Count(IsJoin));
+        Assert.False(
+            nodes
+                .Zip(nodes.Skip(1))
+                .Any(pair =>
+                    pair.First.StartsWith("->  Sort", StringComparison.Ordinal)
+                    && IsJoin(pair.Second)
+                ),
+            plan
+        );
+
+        static bool IsJoin(string node)
+        {
+            return node.StartsWith("->  Merge Join", StringComparison.Ordinal);
+        }
+    }
+
     // A date and a datetime PostgreSQL computes beyond the year 9999, where the
     // specification fails, have no text.
     [Theory]

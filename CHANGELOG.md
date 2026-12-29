@@ -5,6 +5,12 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Joins of three or more tables by one `double precision` or `real` column share the order of its key again: PostgreSQL sorted the whole result of the first join before the second, as every reading of the cell held a subquery of its own ([#50](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/50)).
+
 ## [0.1.0-preview.2.0.0] - 2026-12-28
 
 ### Added

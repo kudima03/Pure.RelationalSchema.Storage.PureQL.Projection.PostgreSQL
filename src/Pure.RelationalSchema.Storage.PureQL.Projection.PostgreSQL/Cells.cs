@@ -45,7 +45,10 @@ internal sealed class Cells : ExpressionVisitor
     // The least double beyond the decimals, 2^96.
     private const double Beyond = 79_228_162_514_264_337_593_543_950_336d;
 
-    private const string OutOfRange = "a cell outside the decimals";
+    // Before the text of the cell, which makes no number of it. A message alone would
+    // be a subquery, (SELECT 'message'), and each one is another expression to
+    // PostgreSQL: joins by one cell would not share its order.
+    private const string OutOfRange = "a cell outside the decimals: ";
 
     private static readonly MethodInfo Number = typeof(double).GetMethod(
         nameof(double.Parse),
@@ -94,7 +97,7 @@ internal sealed class Cells : ExpressionVisitor
                                 MidpointRounding.AwayFromZero
                             )
                         : decimal.Parse(
-                            OutOfRange,
+                            OutOfRange + (cell.ToString() ?? ""),
                             NumberStyles.Float,
                             CultureInfo.InvariantCulture
                         ),
@@ -112,7 +115,7 @@ internal sealed class Cells : ExpressionVisitor
                                 MidpointRounding.AwayFromZero
                             )
                         : decimal.Parse(
-                            OutOfRange,
+                            OutOfRange + (cell.ToString() ?? ""),
                             NumberStyles.Float,
                             CultureInfo.InvariantCulture
                         ),
