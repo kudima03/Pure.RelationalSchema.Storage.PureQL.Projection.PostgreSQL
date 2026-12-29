@@ -5,6 +5,13 @@ All notable changes to `Pure.RelationalSchema.Storage.PureQL.Projection.PostgreS
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A condition that may fail no longer fails the query for a row an earlier `where` leaves out, where it is the `predicate` of `count`, `any` or `all`, or the only condition of an inner join of a filtered subquery ([#54](https://github.com/kudima03/Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL/issues/54)).
+- A condition that may fail and reads a subquery whose rows have the same columns as those it filters no longer throws an `ArgumentException`: `in(multiply(2, id), s.id)` after another condition, or a `full` join of two filtered subqueries without an equality of their columns.
+
 ## [0.1.0-preview.2.0.1] - 2026-12-29
 
 ### Fixed
