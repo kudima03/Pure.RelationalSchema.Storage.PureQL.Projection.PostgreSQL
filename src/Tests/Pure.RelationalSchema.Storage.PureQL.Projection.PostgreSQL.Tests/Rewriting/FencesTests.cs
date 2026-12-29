@@ -96,6 +96,80 @@ public sealed class FencesTests
         Assert.Contains("< 5L) ? ((2L * ", Tree(joins: Join("left", And(before, Large))));
     }
 
+    // Of a join without a key and of a side a filter left.
+    [Theory]
+    [InlineData("s", "t.readings")]
+    [InlineData("t.readings", "s")]
+    public void OnlyConditionOfAJoinOfFilteredRowsFiltersThePairs(
+        string left,
+        string right
+    )
+    {
+        string tree = Sided(left, right, Early);
+
+        Assert.Contains(Derived, tree);
+        Assert.True(tree.IndexOf(".SelectMany(", StringComparison.Ordinal) < Place(tree));
+        Assert.DoesNotContain(Numbered, Sided(left, right, null));
+    }
+
+    [Theory]
+    [InlineData("count", ".LongCount()")]
+    [InlineData("any", ".Any()")]
+    public void PredicateAfterAFilterFiltersADerivedTable(string name, string read)
+    {
+        string tree = Tested(name, Large, Early);
+
+        Assert.Contains(Derived, tree);
+        Assert.Contains(read, tree);
+        Assert.True(tree.IndexOf("< 5L", StringComparison.Ordinal) < Place(tree));
+    }
+
+    [Fact]
+    public void PredicateOfAllAfterAFilterReadsADerivedTable()
+    {
+        string tree = Tested("all", Large, Early);
+
+        Assert.Contains(Derived + "row => true)", tree);
+        Assert.Contains(".All(row => ((2L * ", tree);
+    }
+
+    [Theory]
+    [InlineData("count", ".LongCount(row => ((2L * ")]
+    [InlineData("any", ".Any(row => ((2L * ")]
+    [InlineData("all", ".All(row => ((2L * ")]
+    public void PredicateOfAllRowsOrThatCannotFailIsLeftAsItIs(string name, string read)
+    {
+        string tree = Tested(name, Large, null);
+
+        Assert.DoesNotContain(Numbered, tree);
+        Assert.Contains(read, tree);
+        Assert.DoesNotContain(Numbered, Tested(name, Early, Early));
+    }
+
+    // The rows of the subquery are of the type of those of the derived table.
+    [Fact]
+    public void SubqueryInAConditionOfADerivedTableKeepsItsRows()
+    {
+        string among = $$"""
+            {"operator": "in", "type": {"name": "boolean"}, "operand": {{DoubledId(
+                "t.readings"
+            )}}, "list": {"subquery": "s", "field": "id", "type": {"name": "integer"} } }
+            """;
+        string tree = Text(
+            $$"""
+            {
+              {{Subquery(Early)}}
+              "from": {"entity": "t.readings"},
+              "where": {{And(Early, among)}},
+              "select": [{"alias": "id", "expression": {{Field("id")}} }]
+            }
+            """
+        );
+
+        Assert.Contains(Derived, tree);
+        Assert.Contains(".Contains((2L * ", tree);
+    }
+
     // PostgreSQL joins in the order it finds best.
     [Fact]
     public void RowsAJoinLeftAreADerivedTableUnderAKeyThatMayFail()
@@ -188,6 +262,55 @@ public sealed class FencesTests
         );
     }
 
+    // A join whose only condition may fail, of the readings and a subquery s of them.
+    private static string Sided(string left, string right, string? where)
+    {
+        string condition = Compare(DoubledId(left), "1");
+
+        return Text(
+            $$"""
+            {
+              {{Subquery(where)}}
+              "from": { {{Named(left)}} },
+              "joins": [{"kind": "inner", {{Named(right)}}, "on": {{condition}} }],
+              "select": [{"alias": "id", "expression": {{Field("id")}} }]
+            }
+            """
+        );
+    }
+
+    private static string Named(string source)
+    {
+        return source == "s" ? "\"subquery\": \"s\"" : $"\"entity\": \"{source}\"";
+    }
+
+    private static string Subquery(string? where)
+    {
+        return $$"""
+            "subqueries": [{"name": "s", "query": {
+              "from": {"entity": "t.readings"},
+              {{(where is null ? "" : $"\"where\": {where},")}}
+              "select": [{"alias": "id", "expression": {{Field("id")}} }]
+            } }],
+            """;
+    }
+
+    // An aggregate of all rows with a predicate.
+    private static string Tested(string name, string predicate, string? where)
+    {
+        string type = name == "count" ? "integer" : "boolean";
+
+        return Text(
+            $$"""
+            {
+              "from": {"entity": "t.readings"},
+              {{(where is null ? "" : $"\"where\": {where},")}}
+              "aggregate": [{"alias": "v", "expression": {"operator": "{{name}}", "type": {"name": "{{type}}"}, "predicate": {{predicate}} } }]
+            }
+            """
+        );
+    }
+
     private static string Grouped(
         string column,
         string? joins,
@@ -238,6 +361,13 @@ public sealed class FencesTests
             "integer",
             "2"
         )}}, {{value}}]}""";
+    }
+
+    private static string DoubledId(string source)
+    {
+        return Doubled(Field("id"))
+            .Replace("t.readings", source)
+            .Replace(", \"nullable\": true", "");
     }
 
     private static string Compare(string left, string right, string name = "greaterThan")

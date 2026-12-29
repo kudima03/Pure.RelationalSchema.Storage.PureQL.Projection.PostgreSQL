@@ -316,10 +316,16 @@ internal sealed class WindowRows
         );
     }
 
-    // The query's rows of a condition, read from the rows held.
+    // The query's rows of a condition, read from the rows held. Its one parameter is
+    // the row: the rows of a query inside it are others, also where they are of the
+    // same type.
     public Expression Where(LambdaExpression condition)
     {
         ParameterExpression held = Expression.Parameter(Element, "held");
+        ParameterExpression row = Expression.Parameter(
+            Element,
+            condition.Parameters[0].Name
+        );
 
         return Expression.Call(
             SelectMethod.MakeGenericMethod(Element, _row),
@@ -328,7 +334,9 @@ internal sealed class WindowRows
                 nameof(Queryable.Where),
                 [Element],
                 _rows,
-                Expression.Quote(new Rebased(_row, Element, _read).Visit(condition))
+                Expression.Quote(
+                    Expression.Lambda(Tuples.Read(Shape.Of(condition, _read(row))), row)
+                )
             ),
             Expression.Quote(Expression.Lambda(_read(held), held))
         );

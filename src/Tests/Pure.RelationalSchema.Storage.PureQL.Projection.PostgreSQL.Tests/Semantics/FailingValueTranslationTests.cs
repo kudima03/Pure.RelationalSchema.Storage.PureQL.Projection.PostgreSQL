@@ -66,6 +66,8 @@ public sealed class FailingValueTranslationTests(PostgreSqlDatabase database)
         ["mode"] = (value, rows) => Total(rows, Aggregate("mode", value)),
         ["countDistinct"] = (value, rows) =>
             Total(rows, Op("countDistinct", "integer", false, ("selector", value.Json))),
+        ["count with a predicate"] = (value, rows) =>
+            Total(rows, Op("count", "integer", false, ("predicate", value.Compared))),
         ["last in its order"] = (value, rows) =>
             Total(
                 rows,
@@ -352,6 +354,142 @@ public sealed class FailingValueTranslationTests(PostgreSqlDatabase database)
         }
     }
 
+    // One that is true for the rows left and one that is false, for which any and all
+    // read every row.
+    [Theory]
+    [MemberData(nameof(Named))]
+    public void ValueInAPredicateIsComputedForTheRowsAFilterLeft(string name)
+    {
+        string compared = Values[name].Compared;
+        string other = compared.Replace("\"greaterThan\"", "\"lessThanOrEqual\"");
+
+        foreach (string where in (string[])[Costly, Long])
+        {
+            foreach (string aggregate in (string[])["count", "any", "all"])
+            {
+                foreach (string predicate in (string[])[compared, other])
+                {
+                    _ = Translation.Translated(
+                        _database,
+                        Query(
+                            Total(
+                                new Rows { Where = [where] },
+                                Op(
+                                    aggregate,
+                                    aggregate == "count" ? "integer" : "boolean",
+                                    false,
+                                    ("predicate", predicate)
+                                )
+                            )
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    // The only condition of a join, of a side that a filter left, the left and the
+    // right one.
+    [Theory]
+    [MemberData(nameof(Named))]
+    public void ValueInTheOnlyConditionOfAJoinIsComputedForTheRowsAFilterLeft(string name)
+    {
+        Value value = Values[name];
+        const string table = """ "entity": "t.readings" """;
+        const string filtered = """ "subquery": "s" """;
+
+        foreach (string where in (string[])[Costly, Long])
+        {
+            foreach (string kind in (string[])["inner", "left"])
+            {
+                foreach (
+                    (string left, string right) in (IEnumerable<(string, string)>)
+                        [(filtered, table), (table, filtered)]
+                )
+                {
+                    string id = Source("t.readings", "id", "integer", false);
+                    string other = Source("s", "id", "integer", false);
+
+                    _ = Translation.Translated(
+                        _database,
+                        Query(
+                            $$"""
+                            {
+                              {{Subquery(
+                                $$"""
+                                {"alias": "id", "expression": {{Field("id")}}},
+                                {"alias": "{{value.Field}}", "expression": {{Field(
+                                    value.Field
+                                )}}}
+                                """,
+                                new Rows { Where = [where] }
+                            )}}
+                              "from": { {{left}} },
+                              "joins": [{"kind": "{{kind}}", {{right}}, "on": {{Of(
+                                "s",
+                                value.Compared
+                            )}} }],
+                              "select": [
+                                {"alias": "id", "expression": {{(
+                                kind == "left" && right == table
+                                    ? Source("t.readings", "id", "integer", true)
+                                    : id
+                            )}}},
+                                {"alias": "s", "expression": {{(
+                                kind == "left" && right == filtered
+                                    ? Source("s", "id", "integer", true)
+                                    : other
+                            )}}}
+                              ],
+                              "orderBy": [{"column": "id"}, {"column": "s"}]
+                            }
+                            """
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    // A full join without a key runs in memory: the rows of either side without a
+    // match are those for which no row of the other passes a condition that may fail.
+    [Theory]
+    [MemberData(nameof(Named))]
+    public void FullJoinOfFilteredRowsByAValueRunsInMemory(string name)
+    {
+        Value value = Values[name];
+        string columns = $$"""
+            {"alias": "id", "expression": {{Field("id")}}},
+            {"alias": "{{value.Field}}", "expression": {{Field(value.Field)}}}
+            """;
+        string first = Subquery(columns, new Rows { Where = [Long] });
+        string both = first.Replace(
+            "} }],",
+            "} }, " + first[(first.IndexOf('[') + 1)..].Replace("\"s\"", "\"z\"")
+        );
+
+        _ = Translation.Refused(
+            _database,
+            Query(
+                $$"""
+                {
+                  {{both}}
+                  "from": {"subquery": "s"},
+                  "joins": [{"kind": "full", "subquery": "z", "on": {{Of(
+                    "s",
+                    value.Compared
+                )}} }],
+                  "select": [
+                    {"alias": "s", "expression": {{Source("s", "id", "integer", true)}}},
+                    {"alias": "z", "expression": {{Source("z", "id", "integer", true)}}}
+                  ],
+                  "orderBy": [{"column": "s"}, {"column": "z"}]
+                }
+                """
+            )
+        );
+    }
+
     // The columns of a page, of rows, of the rows of a window and of groups.
     [Theory]
     [MemberData(nameof(Named))]
@@ -613,6 +751,16 @@ public sealed class FailingValueTranslationTests(PostgreSqlDatabase database)
             return Compare("equal", label, Literal("string", "\"appoe\""));
         }
     }
+
+    // The same of conditions that cannot fail.
+    private static string Long =>
+        Or([
+            .. "Apple,apple,b,c,d,e,f,g,h,i,j,k,l,m,n,o"
+                .Split(',')
+                .Select(label =>
+                    Compare("equal", Field("label"), Literal("string", $"\"{label}\""))
+                ),
+        ]);
 
     // The readings 1 to 5, each with the one five after it.
     private static string Fifth(string alias)

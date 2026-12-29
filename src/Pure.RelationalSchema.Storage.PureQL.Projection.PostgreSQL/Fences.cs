@@ -10,10 +10,11 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // value a subquery selects where it is read, and the columns of a page before it cuts
 // the page. A value that fails for a row the query leaves out would fail the statement:
 // - the rows a join or a filter left are a derived table that numbers them (WindowRows)
-//   under a condition after another one, a condition or a key of a further join, a
-//   condition of the keys of their groups and, joined, an aggregate that may fail (18
-//   and before aggregate after the join). No condition moves into such a table, as it
-//   would change the numbers, which nothing reads, so PostgreSQL does not compute them;
+//   under a condition after another one, also one a count, any or all takes, a
+//   condition or a key of a further join, a condition of the keys of their groups and,
+//   joined, an aggregate that may fail (18 and before aggregate after the join). No
+//   condition moves into such a table, as it would change the numbers, which nothing
+//   reads, so PostgreSQL does not compute them;
 // - a condition of an outer join, which decides what is matched and not which rows
 //   there are, is under a CASE of the keys the join matches: it then reads both
 //   sides, so it is evaluated for the pairs joined and not for the rows of a side;
@@ -53,7 +54,7 @@ internal sealed class Fences : ExpressionVisitor
                 ? read
             : IsGroup(row.Type) ? Grouped(read, lambda)
             : read.Method.Name == nameof(Queryable.Where) ? Filtered(read, lambda)
-            : read;
+            : Tested(read, lambda);
     }
 
     // rows.Select(f).Skip(a).Take(b) as rows.Skip(a).Take(b).Select(f), over a
@@ -212,9 +213,10 @@ internal sealed class Fences : ExpressionVisitor
         );
     }
 
-    // An inner join without a key, whose condition is evaluated for some pairs, as
-    // all the pairs and then the condition: left.SelectMany(l => rows.Where(r => c),
-    // (l, r) => (l, r)) is left.SelectMany(l => rows, (l, r) => (l, r)).Where(pair => c).
+    // An inner join without a key, whose condition is evaluated for some pairs or for
+    // the rows a join or a filter left, as all the pairs and then the condition:
+    // left.SelectMany(l => rows.Where(r => c), (l, r) => (l, r)) is
+    // left.SelectMany(l => rows, (l, r) => (l, r)).Where(pair => c).
     private static Expression? Paired(MethodCallExpression node)
     {
         if (
@@ -230,7 +232,7 @@ internal sealed class Fences : ExpressionVisitor
                 !IsGuarded(condition)
                 && !(
                     IsFallible(condition.Body)
-                    && (IsJoined(node.Arguments[0]) || IsJoined(filter.Arguments[0]))
+                    && !(IsWhole(node.Arguments[0]) && IsWhole(filter.Arguments[0]))
                 )
             )
             || Lambda(node.Arguments[2])
@@ -402,6 +404,46 @@ internal sealed class Fences : ExpressionVisitor
                     row
                 )
             );
+    }
+
+    // A count of the rows of a condition, or whether there is one, is that of the rows
+    // filtered by it; whether it is true for all of them reads those in a derived table.
+    // PostgreSQL has the condition beside those of the rows.
+    private static Expression Tested(MethodCallExpression node, LambdaExpression lambda)
+    {
+        Expression rows = node.Arguments[0];
+        ParameterExpression row = lambda.Parameters[0];
+
+        if (IsSequence(row.Type) || !Closed.Is(node))
+        {
+            return node;
+        }
+
+        if (node.Method.Name == nameof(Queryable.All))
+        {
+            return IsFallible(lambda.Body) || IsComputed(rows)
+                ? node.Update(null, [Held(rows), node.Arguments[1]])
+                : node;
+        }
+
+        if (
+            node.Method.Name
+            is not (
+                nameof(Queryable.Any)
+                or nameof(Queryable.Count)
+                or nameof(Queryable.LongCount)
+            )
+        )
+        {
+            return node;
+        }
+
+        MethodCallExpression filter = Where(rows, lambda);
+        Expression filtered = Filtered(filter, lambda);
+
+        return filtered == filter
+            ? node
+            : Expression.Call(typeof(Queryable), node.Method.Name, [row.Type], filtered);
     }
 
     // Whether rows are values that may fail, of rows a join or a filter left:
