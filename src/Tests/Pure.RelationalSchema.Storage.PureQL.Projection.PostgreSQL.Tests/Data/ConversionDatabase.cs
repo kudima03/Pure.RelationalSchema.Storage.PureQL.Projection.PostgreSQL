@@ -42,6 +42,12 @@ public sealed class ConversionDatabase : IDisposable
         _database.Run(statement);
     }
 
+    // The plan of the last statement the server ran.
+    public string LastPlan()
+    {
+        return _database.LastPlan();
+    }
+
     public void Dispose()
     {
         _database.Dispose();
