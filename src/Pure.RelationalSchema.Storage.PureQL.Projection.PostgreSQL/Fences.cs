@@ -10,11 +10,11 @@ namespace Pure.RelationalSchema.Storage.PureQL.Projection.PostgreSQL;
 // value a subquery selects where it is read, and the columns of a page before it cuts
 // the page. A value that fails for a row the query leaves out would fail the statement:
 // - the rows a join or a filter left are a derived table that numbers them (WindowRows)
-//   under a condition after another one, also one a count, any or all takes, a
-//   condition or a key of a further join, a condition of the keys of their groups and,
-//   joined, an aggregate that may fail (18 and before aggregate after the join). No
-//   condition moves into such a table, as it would change the numbers, which nothing
-//   reads, so PostgreSQL does not compute them;
+//   under a condition after another one, also one a count, any or all takes or a join
+//   without a key, a condition or a key of a further join, a condition of the keys of
+//   their groups and, joined, an aggregate that may fail (18 and before aggregate after
+//   the join). No condition moves into such a table, as it would change the numbers,
+//   which nothing reads, so PostgreSQL does not compute them;
 // - a condition of an outer join, which decides what is matched and not which rows
 //   there are, is under a CASE of the keys the join matches: it then reads both
 //   sides, so it is evaluated for the pairs joined and not for the rows of a side;
@@ -43,7 +43,7 @@ internal sealed class Fences : ExpressionVisitor
             return Visit(moved);
         }
 
-        Expression visited = base.VisitMethodCall(Joined(Matched(node)));
+        Expression visited = base.VisitMethodCall(Joined(Sided(Matched(node))));
 
         return visited is not MethodCallExpression { Arguments.Count: > 1 } read ? visited
             : read.Method.Name == nameof(Queryable.Contains)
@@ -213,26 +213,19 @@ internal sealed class Fences : ExpressionVisitor
         );
     }
 
-    // An inner join without a key, whose condition is evaluated for some pairs or for
-    // the rows a join or a filter left, as all the pairs and then the condition:
-    // left.SelectMany(l => rows.Where(r => c), (l, r) => (l, r)) is
-    // left.SelectMany(l => rows, (l, r) => (l, r)).Where(pair => c).
+    // An inner join without a key, whose condition is evaluated for some pairs, as
+    // all the pairs and then the condition: left.SelectMany(l => rows.Where(r => c),
+    // (l, r) => (l, r)) is left.SelectMany(l => rows, (l, r) => (l, r)).Where(pair => c).
     private static Expression? Paired(MethodCallExpression node)
     {
         if (
-            node.Method.Name != nameof(Queryable.SelectMany)
-            || node.Arguments.Count != 3
-            || Lambda(node.Arguments[1]) is not LambdaExpression collection
-            || collection.Body is not MethodCallExpression filter
-            || filter.Method.Name != nameof(Queryable.Where)
-            || filter.Method.DeclaringType != typeof(Queryable)
-            || Closed.Is(filter)
+            Conditioned(node) is not MethodCallExpression filter
             || Lambda(filter.Arguments[1]) is not LambdaExpression condition
             || (
                 !IsGuarded(condition)
                 && !(
                     IsFallible(condition.Body)
-                    && !(IsWhole(node.Arguments[0]) && IsWhole(filter.Arguments[0]))
+                    && (IsJoined(node.Arguments[0]) || IsJoined(filter.Arguments[0]))
                 )
             )
             || Lambda(node.Arguments[2])
@@ -244,6 +237,7 @@ internal sealed class Fences : ExpressionVisitor
             return null;
         }
 
+        LambdaExpression collection = Lambda(node.Arguments[1])!;
         ParameterExpression row = Expression.Parameter(pair.ReturnType, "row");
 
         return Where(
@@ -272,6 +266,57 @@ internal sealed class Fences : ExpressionVisitor
                 row
             )
         );
+    }
+
+    // An inner join without a key, by a condition that may fail: PostgreSQL evaluates
+    // one that reads one side beside the conditions of its rows, so a side a filter
+    // left is a derived table. The pairs are not one: the condition would be evaluated
+    // for each of them, and not once for a row of the side it reads.
+    private static MethodCallExpression Sided(MethodCallExpression node)
+    {
+        if (
+            Conditioned(node) is not MethodCallExpression filter
+            || !IsFallible(Lambda(filter.Arguments[1])!.Body)
+            || IsSequence(Element(node.Arguments[0]))
+        )
+        {
+            return node;
+        }
+
+        LambdaExpression collection = Lambda(node.Arguments[1])!;
+
+        return node.Update(
+            null,
+            [
+                Held(node.Arguments[0]),
+                Expression.Quote(
+                    Expression.Lambda(
+                        collection.Type,
+                        filter.Update(
+                            null,
+                            [Held(filter.Arguments[0]), filter.Arguments[1]]
+                        ),
+                        collection.Parameters
+                    )
+                ),
+                node.Arguments[2],
+            ]
+        );
+    }
+
+    // The rows and the condition of an inner join without a key, rows.Where(r => c) of
+    // left.SelectMany(l => rows.Where(r => c), ...), where c reads the left side.
+    private static MethodCallExpression? Conditioned(MethodCallExpression node)
+    {
+        return
+            node.Method.Name == nameof(Queryable.SelectMany)
+            && node.Arguments.Count == 3
+            && Lambda(node.Arguments[1])?.Body
+                is MethodCallExpression { Method.Name: nameof(Queryable.Where) } filter
+            && filter.Method.DeclaringType == typeof(Queryable)
+            && !Closed.Is(filter)
+            ? filter
+            : null;
     }
 
     // What reads the groups of a GroupJoin, with the conditions of their rows under

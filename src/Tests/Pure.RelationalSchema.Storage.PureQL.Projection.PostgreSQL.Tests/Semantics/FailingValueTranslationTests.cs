@@ -451,6 +451,48 @@ public sealed class FailingValueTranslationTests(PostgreSqlDatabase database)
         }
     }
 
+    // PostgreSQL evaluates a condition that reads one side once for a row of it, below
+    // the join, and not for every pair.
+    [Fact]
+    public void ConditionOfAJoinThatReadsOneSideIsEvaluatedBelowTheJoin()
+    {
+        Value value = Values["a quotient"];
+
+        _ = Translation.Translated(
+            _database,
+            Query(
+                $$"""
+                {
+                  {{Subquery(
+                    $$"""
+                    {"alias": "id", "expression": {{Field("id")}}},
+                    {"alias": "n", "expression": {{Field("n")}}}
+                    """,
+                    new Rows { Where = [Long] }
+                )}}
+                  "from": {"subquery": "s"},
+                  "joins": [{"kind": "inner", "entity": "t.readings", "on": {{Of(
+                    "s",
+                    value.Compared
+                )}} }],
+                  "select": [
+                    {"alias": "s", "expression": {{Source("s", "id", "integer")}}},
+                    {"alias": "id", "expression": {{Field("id")}}}
+                  ],
+                  "orderBy": [{"column": "s"}, {"column": "id"}]
+                }
+                """
+            )
+        );
+
+        string plan = _database.LastPlan();
+        int join = plan.IndexOf("Nested Loop", StringComparison.Ordinal);
+        int rows = plan.IndexOf("Subquery Scan", StringComparison.Ordinal);
+
+        Assert.True(join >= 0 && join < rows, plan);
+        Assert.DoesNotContain("Join Filter", plan);
+    }
+
     // A full join without a key runs in memory: the rows of either side without a
     // match are those for which no row of the other passes a condition that may fail.
     [Theory]

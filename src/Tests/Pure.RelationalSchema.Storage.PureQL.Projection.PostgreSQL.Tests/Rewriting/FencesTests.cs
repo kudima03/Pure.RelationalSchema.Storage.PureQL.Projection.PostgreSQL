@@ -96,19 +96,25 @@ public sealed class FencesTests
         Assert.Contains("< 5L) ? ((2L * ", Tree(joins: Join("left", And(before, Large))));
     }
 
-    // Of a join without a key and of a side a filter left.
+    // The side alone, and not the pairs, for each of which PostgreSQL would evaluate
+    // the condition.
     [Theory]
     [InlineData("s", "t.readings")]
     [InlineData("t.readings", "s")]
-    public void OnlyConditionOfAJoinOfFilteredRowsFiltersThePairs(
+    public void SideAFilterLeftIsADerivedTableUnderTheOnlyConditionOfAJoin(
         string left,
         string right
     )
     {
+        const string held = Derived + "row => true)";
         string tree = Sided(left, right, Early);
+        int join = tree.IndexOf(".SelectMany(", StringComparison.Ordinal);
+        int side = tree.IndexOf(held, StringComparison.Ordinal);
 
-        Assert.Contains(Derived, tree);
-        Assert.True(tree.IndexOf(".SelectMany(", StringComparison.Ordinal) < Place(tree));
+        Assert.Equal(2, tree.Split(Numbered).Length);
+        Assert.InRange(side, 0, tree.Length);
+        Assert.Equal(left == "s", side < join);
+        Assert.True(join < Place(tree));
         Assert.DoesNotContain(Numbered, Sided(left, right, null));
     }
 
